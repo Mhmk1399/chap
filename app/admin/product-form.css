@@ -1,0 +1,146 @@
+.admin .builder h2,
+.builder .field-actions,
+.builder .preview-options,
+.builder .field-preview strong,
+.builder .save-product {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.builder h2 i {
+  display: grid;
+  place-items: center;
+  background: var(--navy);
+  color: var(--white);
+  font-size: 15px;
+  font-style: normal;
+  border-radius: 8px;
+  width: 30px;
+  height: 30px;
+}
+.admin .builder p {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 10px 0;
+}
+.builder .definition {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.builder .field-actions {
+  margin-bottom: 10px;
+  gap: 4px;
+}
+.builder .field-actions b {
+  margin-left: auto;
+  color: var(--ocean);
+}
+.builder .field-items,
+.builder .bulk > div,
+.builder .rate-line,
+.builder .rate-tools {
+  display: grid;
+  gap: 14px;
+  align-items: end;
+  grid-template-columns: 1fr 1fr 1.6fr;
+  margin-bottom: 12px;
+}
+.builder .field-preview,
+.builder .bulk,
+.admin .builder .simple-note {
+  background: var(--surface);
+  padding: 16px;
+  border-radius: 10px;
+}
+.builder .field-preview > div {
+  margin-top: 12px;
+}
+.builder .preview-options {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.builder .preview-options span {
+  border: 1px solid var(--line);
+  background: var(--white);
+  font-size: 14px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.builder .field-preview select {
+  max-width: 290px;
+}
+.builder .field-preview :is(b, small) {
+  overflow-wrap: anywhere;
+}
+.admin .builder .generate {
+  margin: 16px 0 0;
+}
+.admin .builder [role="alert"] {
+  font-weight: 700;
+  color: var(--ink);
+  border-inline-start: 3px solid var(--ocean);
+  padding-inline-start: 10px;
+}
+.builder .rate-tools {
+  grid-template-columns: 1fr 1fr;
+}
+.admin .builder .query {
+  margin: 0;
+  width: 100%;
+}
+.builder .bulk > div {
+  grid-template-columns: 1.2fr 1fr 1fr auto;
+  margin: 12px 0 0;
+}
+.builder .rate-line {
+  grid-template-columns: minmax(0, 1fr) 175px 100px 100px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  align-items: center;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.builder .rate-line:has(input[type="checkbox"]:not(:checked)) {
+  background: var(--surface);
+  color: var(--muted);
+}
+.builder .save-product {
+  flex-wrap: wrap;
+}
+@media (max-width: 1050px) {
+  .builder .field-items,
+  .builder .bulk > div,
+  .builder .rate-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .builder .field-items label:last-child {
+    grid-column: 1/-1;
+  }
+  .builder .rate-line > div {
+    grid-column: 1/-1;
+  }
+  .builder .rate-line label.actions {
+    grid-column: 1/-1;
+    min-height: 36px;
+  }
+}
+@media (max-width: 560px) {
+  .builder .field-items,
+  .builder .rate-tools,
+  .builder .bulk > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .builder .definition,
+  .builder .field-preview,
+  .builder .bulk {
+    padding: 12px;
+  }
+  .builder .field-actions button {
+    padding: 5px;
+  }
+}

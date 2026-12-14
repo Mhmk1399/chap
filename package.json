@@ -1,0 +1,29 @@
+{
+  "name": "chap",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
+    "start": "next start",
+    "seed": "tsx scripts/seed.ts",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/vazirmatn": "^5.2.0",
+    "@next/env": "^16.4.6",
+    "lucide-react": "^0.577.0",
+    "mongoose": "8.24.8",
+    "next": "16.4.6",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

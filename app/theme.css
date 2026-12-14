@@ -1,0 +1,28 @@
+:root {
+  /* برای تغییر تم، این چهار رنگ را ویرایش کنید. */
+  --navy: #091f42; /* پس‌زمینهٔ تیره، عنوان‌ها و دکمه‌ها */
+  --ocean: #285694; /* جزئیات چاپ و حالت تعاملی */
+  --ice: #aacdfa; /* سایه‌روشن کاغذها */
+  --white: #ffffff; /* زمینه و نوشته‌های روشن */
+
+  /* رنگ‌های مشتق‌شدهٔ رابط و نمونه‌های چاپ */
+  --bg: var(--white);
+  --ink: var(--navy);
+  --muted: color-mix(in srgb, var(--ink) 70%, var(--white));
+  --line: color-mix(in srgb, var(--ink) 14%, var(--white));
+  --brand: var(--navy);
+  --hover: var(--ocean);
+  --hero: var(--navy);
+  --hero-text: var(--white);
+  --hero-highlight: color-mix(in srgb, var(--ice) 75%, var(--white));
+  --hero-description: color-mix(in srgb, var(--ice) 49%, var(--white));
+  --surface: color-mix(in srgb, var(--ice) 17%, var(--white));
+  --tint: color-mix(in srgb, var(--ice) 32%, var(--white));
+  --mist: color-mix(in srgb, var(--ice) 55%, var(--white));
+  --slate: color-mix(in srgb, var(--navy) 25%, var(--white));
+  --steel: color-mix(in srgb, var(--ocean) 48%, var(--ice));
+  --error: var(--ink);
+  --shadow-light: color-mix(in srgb, var(--navy) 15%, transparent);
+  --shadow: color-mix(in srgb, var(--navy) 25%, transparent);
+  --shadow-deep: color-mix(in srgb, var(--navy) 42%, transparent);
+}

@@ -1,0 +1,32 @@
+.configuration,
+.configuration fieldset {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.configuration fieldset select {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--slate);
+  border-radius: 9px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.configuration fieldset button {
+  max-width: calc(100% - 6px);
+  white-space: normal;
+}
+.configuration fieldset :is(select, button):focus-visible {
+  outline: 2px solid var(--ocean);
+  outline-offset: 2px;
+}
+.configuration fieldset small {
+  display: block;
+  color: var(--muted);
+  margin-top: 7px;
+  font-size: 14px;
+}

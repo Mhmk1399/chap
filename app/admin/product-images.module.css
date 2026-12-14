@@ -1,0 +1,95 @@
+.media {
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  overflow-wrap: anywhere;
+}
+.media h3 {
+  font-size: 16px;
+}
+.media span,
+.media small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.media .drop {
+  border: 1px dashed var(--steel);
+  background: var(--surface);
+  padding: 17px 10px;
+  width: 100%;
+  margin: 12px 0;
+  flex-wrap: wrap;
+  white-space: normal;
+  gap: 6px 10px;
+}
+.media .drop span {
+  font-size: 15px;
+  color: var(--navy);
+}
+.media .drop small {
+  width: 100%;
+  font-weight: 400;
+}
+.media .drop[data-drag="true"],
+.media .drop:not(:disabled):hover {
+  background: var(--tint);
+  border-color: var(--brand);
+}
+.drop > * {
+  pointer-events: none;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.item {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.item[data-cover="true"] {
+  border-color: var(--navy);
+}
+.item img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.55;
+  object-fit: contain;
+  background: var(--surface);
+}
+.item > div,
+.item strong {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.item > div {
+  justify-content: space-between;
+}
+.item[data-cover="true"] > div {
+  background: var(--tint);
+}
+.media .item button,
+.item strong {
+  font-size: 13px;
+  padding: 5px 8px;
+  gap: 4px;
+}
+.media .item svg {
+  width: 16px;
+}
+@media (max-width: 540px) {
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(143px, 100%), 1fr));
+    gap: 8px;
+  }
+  .media .item button,
+  .item strong {
+    font-size: 12px;
+    padding: 4px 5px;
+  }
+}
