@@ -1,10 +1,11 @@
 import { areas, type Permissions, type Viewer, type Area } from "./admin-types";
-import { Problem } from "./shop";
+import { Problem } from "./http";
 
 export const owner: Viewer = {
   name: "مدیر اصلی",
   username: "admin",
   owner: true,
+  role: "superadmin",
   permissions: {
     dashboard: "read",
     categories: "write",
@@ -42,6 +43,8 @@ export function writable(me: Viewer, area: Area) {
 }
 export function authorize(me: Viewer, action: unknown) {
   switch (action) {
+    case "saveRole":
+    case "deleteRole":
     case "saveUser":
     case "deleteUser":
       if (!me.owner) forbidden();

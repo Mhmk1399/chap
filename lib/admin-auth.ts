@@ -6,9 +6,9 @@ import {
 } from "node:crypto";
 import { cookies } from "next/headers";
 import { Sessions } from "@/models/session";
-import { StaffAccounts } from "@/models/staff";
-import { Problem } from "./shop";
-import { matches } from "./staff";
+import { User, Role } from "@/models/user";
+import { Problem } from "./http";
+import { matches } from "./password";
 import { owner, parsePermissions } from "./access";
 import type { Viewer } from "./admin-types";
 
@@ -33,19 +33,35 @@ function expired(): never {
   throw new Problem("برای ادامه وارد پنل شوید.", 401);
 }
 async function identity(subject: string, revision: number): Promise<Viewer> {
-  if (subject === "owner") return owner;
   if (!/^[a-f0-9]{24}$/.test(subject)) expired();
-  const user = await StaffAccounts.findOne({
+  const user = await User.findOne({
     _id: subject,
     active: true,
     revision,
   }).lean();
-  if (!user) expired();
+  if (!user || user.role === "user") expired();
+  if (user.role === "superadmin") {
+    return {
+      ...owner,
+      roleName: "مدیر اصلی",
+      username: user.username ?? user.phone!,
+      name: user.name,
+    };
+  }
+  const role =
+    user.role === "admin"
+      ? null
+      : await Role.findOne({ key: user.role }).lean();
+  const permissions =
+    user.role === "admin" ? user.permissions : role?.permissions;
+  if (!permissions) expired();
   return {
     owner: false,
-    username: user.username,
+    roleName: role?.name ?? "مدیر اختصاصی",
+    username: user.username ?? user.phone!,
+    role: user.role,
     name: user.name,
-    permissions: parsePermissions(user.permissions),
+    permissions: parsePermissions(permissions),
   };
 }
 
@@ -57,15 +73,32 @@ export async function login(raw: unknown, value: unknown): Promise<Viewer> {
   if (
     typeof value === "string" &&
     value.length <= 128 &&
-    /^[a-z][a-z0-9_-]{2,31}$/.test(username)
+    /^(?:[a-z][a-z0-9_-]{2,31}|09\d{9})$/.test(username)
   ) {
     if (username === owner.username) {
-      if (timingSafeEqual(hash(value), hash(password()))) subject = "owner";
+      if (timingSafeEqual(hash(value), hash(password()))) {
+        const root = await User.findOneAndUpdate(
+          { username, role: "superadmin" },
+          { $setOnInsert: { name: owner.name } },
+          { new: true, upsert: true },
+        ).lean();
+        if (root.active) {
+          subject = String(root._id);
+          revision = root.revision;
+        }
+      }
     } else {
-      const staff = await StaffAccounts.findOne({ username })
+      const staff = await User.findOne(
+        username.startsWith("09") ? { phone: username } : { username },
+      )
         .select("+passwordHash")
         .lean();
-      if ((await matches(value, staff?.passwordHash)) && staff?.active) {
+      if (
+        (await matches(value, staff?.passwordHash)) &&
+        staff?.active &&
+        staff.role !== "user" &&
+        staff.username !== owner.username
+      ) {
         subject = String(staff._id);
         revision = staff.revision;
       }
@@ -77,12 +110,21 @@ export async function login(raw: unknown, value: unknown): Promise<Viewer> {
     );
     throw new Problem("نام کاربری یا رمز عبور صحیح نیست.", 401);
   }
+  return startAdminSession(subject, revision);
+}
+export async function startAdminSession(
+  subject: string,
+  revision: number,
+  shopDigest?: string,
+) {
   const viewer = await identity(subject, revision);
   const token = randomBytes(32).toString("hex");
   const jar = await cookies();
   const old = jar.get(name)?.value;
   if (old) await Sessions.deleteOne({ digest: digest(old) });
   await Sessions.create({
+    scope: "admin",
+    shopDigest,
     digest: digest(token),
     subject,
     revision,
@@ -95,6 +137,7 @@ export async function requireAdmin(): Promise<Viewer> {
   const token = (await cookies()).get(name)?.value;
   if (!token) expired();
   const session = await Sessions.findOne({
+    scope: "admin",
     digest: digest(token),
     expires: { $gt: new Date() },
   }).lean();
@@ -104,6 +147,17 @@ export async function requireAdmin(): Promise<Viewer> {
 export async function logout() {
   const jar = await cookies();
   const token = jar.get(name)?.value;
-  if (token) await Sessions.deleteOne({ digest: digest(token) });
+  if (token) {
+    const session = await Sessions.findOneAndDelete({
+      scope: "admin",
+      digest: digest(token),
+    }).lean();
+    if (session?.shopDigest)
+      await Sessions.deleteOne({
+        scope: "shop",
+        digest: session.shopDigest,
+        subject: session.subject,
+      });
+  }
   jar.set(name, "", { ...options, maxAge: 0 });
 }

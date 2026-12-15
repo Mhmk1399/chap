@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { OptionField, Variant } from "@/lib/types";
-import { fa } from "@/components/store";
+import { fa, money } from "@/components/store";
 export type Rate = Omit<Variant, "price" | "days"> & {
   price: string;
   days: string;
@@ -33,7 +33,11 @@ export function Rates({
   rows,
   fields,
   setRows,
+  formula = false,
+  lockStatus = false,
 }: {
+  formula?: boolean;
+  lockStatus?: boolean;
   rows: Rate[];
   fields: OptionField[];
   setRows: (rows: Rate[]) => void;
@@ -96,9 +100,7 @@ export function Rates({
   return (
     <div className="panel">
       <div className="bar">
-        <h2>
-          <i>۳</i>قیمت و زمان چاپ
-        </h2>
+        <h2>{!lockStatus && <i>۴</i>}قیمت و زمان چاپ</h2>
         <span className="pill">
           {fa(active)} فعال از {fa(rows.length)} ترکیب
         </span>
@@ -147,15 +149,17 @@ export function Rates({
               بدون تغییر می‌مانند.
             </small>
             <div>
-              <label>
-                قیمت گروهی (تومان)
-                <input
-                  inputMode="numeric"
-                  dir="ltr"
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                />
-              </label>
+              {!formula && (
+                <label>
+                  قیمت گروهی (تومان)
+                  <input
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                  />
+                </label>
+              )}
               <label>
                 روز کاری گروهی
                 <input
@@ -165,17 +169,19 @@ export function Rates({
                   onChange={(e) => setDays(e.target.value)}
                 />
               </label>
-              <label>
-                وضعیت
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  <option value="">بدون تغییر</option>
-                  <option value="active">فعال</option>
-                  <option value="inactive">غیرفعال</option>
-                </select>
-              </label>
+              {!lockStatus && (
+                <label>
+                  وضعیت
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                  >
+                    <option value="">بدون تغییر</option>
+                    <option value="active">فعال</option>
+                    <option value="inactive">غیرفعال</option>
+                  </select>
+                </label>
+              )}
               <button
                 type="button"
                 className="primary"
@@ -190,8 +196,10 @@ export function Rates({
         </>
       )}
       <p ref={start}>
-        قیمت کل هر تیراژ را وارد کنید. ترکیب غیرفعال در فروشگاه نمایش داده
-        نمی‌شود.
+        {formula
+          ? "قیمت‌ها از روی گزینه‌ها محاسبه می‌شوند."
+          : "قیمت کل هر تیراژ را وارد کنید."}{" "}
+        ترکیب غیرفعال در فروشگاه نمایش داده نمی‌شود.
       </p>
       {!matching.length && <p className="empty">ترکیبی پیدا نشد.</p>}
       {matching
@@ -202,16 +210,23 @@ export function Rates({
               <small>ردیف {fa(i + 1)}</small>
               <b>{Object.values(r.options).join(" · ") || "محصول ساده"}</b>
             </div>
-            <label>
-              قیمت (تومان)
-              <input
-                inputMode="numeric"
-                dir="ltr"
-                aria-label={"قیمت ردیف " + (i + 1)}
-                value={r.price}
-                onChange={(e) => patch(i, { price: e.target.value })}
-              />
-            </label>
+            {formula ? (
+              <div className="computed">
+                <small>قیمت محاسبه‌شده</small>
+                <b>{r.price ? money(Number(r.price)) : "—"}</b>
+              </div>
+            ) : (
+              <label>
+                قیمت (تومان)
+                <input
+                  inputMode="numeric"
+                  dir="ltr"
+                  aria-label={"قیمت ردیف " + (i + 1)}
+                  value={r.price}
+                  onChange={(e) => patch(i, { price: e.target.value })}
+                />
+              </label>
+            )}
             <label>
               روز کاری
               <input
@@ -222,15 +237,19 @@ export function Rates({
                 onChange={(e) => patch(i, { days: e.target.value })}
               />
             </label>
-            <label className="actions">
-              <input
-                type="checkbox"
-                aria-label={"فعال ردیف " + (i + 1)}
-                checked={r.active}
-                onChange={(e) => patch(i, { active: e.target.checked })}
-              />
-              {r.active ? "فعال" : "غیرفعال"}
-            </label>
+            {lockStatus ? (
+              <small>{r.active ? "فعال" : "غیرفعال"}</small>
+            ) : (
+              <label className="actions">
+                <input
+                  type="checkbox"
+                  aria-label={"فعال ردیف " + (i + 1)}
+                  checked={r.active}
+                  onChange={(e) => patch(i, { active: e.target.checked })}
+                />
+                {r.active ? "فعال" : "غیرفعال"}
+              </label>
+            )}
           </div>
         ))}
       {pages > 1 && (

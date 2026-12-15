@@ -1,13 +1,16 @@
+import { compilePricing, validatePricing } from "./pricing";
+import type { OptionField, Variant } from "./types";
 import { parseImages, saveWithImages, discardImages } from "./media";
 import {
   signature as variantKey,
   validateFields,
+  fieldsFor,
   MAX_FIELDS,
   MAX_VARIANTS,
 } from "./variants";
-import { StaffAccounts } from "@/models/staff";
+import { User, Role } from "@/models/user";
 import { authorize, forbidden } from "./access";
-import { manageStaff } from "./staff";
+import { manageUser, manageRole } from "./users";
 import type { Viewer } from "./admin-types";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -46,12 +49,33 @@ const version = (value: unknown) =>
 const conflict = () =>
   new Problem("اطلاعات تغییر کرده است. صفحه را تازه‌سازی کنید.", 409);
 
+// Prices are materialized from server-validated rules, never from a browser total.
+function priceRows(raw: unknown, fields: OptionField[], variants: Variant[]) {
+  if (raw == null) return null;
+  try {
+    const pricing = validatePricing(raw, fields);
+    const quote = compilePricing(pricing);
+    for (const row of variants) {
+      try {
+        row.price = quote(row.options);
+      } catch (e) {
+        if (row.active !== false) throw e;
+        row.price = 0;
+      }
+    }
+    return pricing;
+  } catch (e) {
+    throw new Problem(e instanceof Error ? e.message : "خطای محاسبه قیمت.");
+  }
+}
+
 export function parseProduct(
   input: unknown,
   previous?: AdminProduct,
 ): AdminProduct {
   const p = record(input);
   const slug = text(p.slug, 80);
+  const formula = p.pricing === undefined ? previous?.pricing : p.pricing;
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug))
     throw new Problem(
       "نشانی محصول باید از حروف کوچک انگلیسی، عدد و خط تیره تشکیل شود.",
@@ -129,12 +153,15 @@ export function parseProduct(
       sku,
       active,
       options: ordered,
-      price: integer(
-        v.price,
-        active ? 1 : 0,
-        1e12,
-        "قیمت تومان باید عدد صحیح مثبت باشد.",
-      ),
+      price:
+        formula != null
+          ? 0
+          : integer(
+              v.price,
+              active ? 1 : 0,
+              1e12,
+              "قیمت تومان باید عدد صحیح مثبت باشد.",
+            ),
       days: integer(v.days, 1, 365, "زمان چاپ باید بین یک تا ۳۶۵ روز باشد."),
     };
   });
@@ -143,6 +170,11 @@ export function parseProduct(
   if (p.active && !variants.some((v) => v.active))
     throw new Problem("برای نمایش محصول حداقل یک ترکیب فعال لازم است.");
   return {
+    pricing: priceRows(
+      formula,
+      definitions ?? fieldsFor({ variants }),
+      variants,
+    ),
     images: parseImages(
       p.images === undefined ? (previous?.images ?? []) : p.images,
     ),
@@ -168,7 +200,7 @@ export async function overview(me: Viewer) {
     seeProducts || seePrices
       ? Products.find(
           {},
-          "-_id slug title description category images fields variants active revision",
+          "-_id slug title description category images pricing fields variants active revision",
         )
           .sort({ _id: 1 })
           .lean()
@@ -176,13 +208,16 @@ export async function overview(me: Viewer) {
     p.orders !== "none"
       ? Purchases.find(
           { status: { $in: Object.keys(statuses) } },
-          "-_id number submittedAt customer status items total revision",
+          "-_id number submittedAt address customer status items total paidRef tracking review revision",
         )
           .sort({ submittedAt: -1 })
           .lean()
       : [],
     me.owner
-      ? StaffAccounts.find({}, "-_id username name active permissions revision")
+      ? User.find(
+          { role: { $ne: "superadmin" } },
+          "-_id username phone role name active permissions revision",
+        )
           .sort({ username: 1 })
           .lean()
       : [],
@@ -195,7 +230,15 @@ export async function overview(me: Viewer) {
   return {
     me,
     categories,
-    users,
+    userCount: me.owner
+      ? users.length + (await User.countDocuments({ role: "superadmin" }))
+      : 0,
+    users: users.map((u) => ({ ...u, username: u.username ?? u.phone })),
+    roles: me.owner
+      ? await Role.find({}, "-_id key name permissions revision")
+          .sort({ name: 1 })
+          .lean()
+      : [],
     orders,
     categoryCounts: Object.fromEntries(counts.map((c) => [c._id, c.count])),
     products: products.map((product) => ({
@@ -203,6 +246,7 @@ export async function overview(me: Viewer) {
       ...(!seeProducts
         ? { category: "", description: "", active: false, images: [] }
         : {}),
+      ...(!seePrices ? { pricing: undefined } : {}),
       variants: seePrices
         ? product.variants
         : product.variants.map((v) => ({ ...v, price: 0, days: 0 })),
@@ -213,14 +257,19 @@ export async function overview(me: Viewer) {
 async function change(data: Input, me: Viewer) {
   authorize(me, data.action);
   switch (data.action) {
+    case "saveRole":
+    case "deleteRole":
+      return manageRole(data);
     case "saveUser":
     case "deleteUser":
-      return manageStaff(data);
+      return manageUser(data);
     case "savePrices": {
       const slug = text(data.slug),
         revision = version(data.revision);
       const current = await Products.findOne({ slug, revision }).lean();
       if (!current) throw conflict();
+      const formula =
+        data.pricing === undefined ? current.pricing : data.pricing;
       const rows = data.variants;
       if (!Array.isArray(rows) || rows.length !== current.variants.length)
         throw conflict();
@@ -229,20 +278,24 @@ async function change(data: Input, me: Viewer) {
         if (row.sku !== v.sku) throw conflict();
         return {
           ...v,
-          price: integer(
-            row.price,
-            v.active === false ? 0 : 1,
-            1e12,
-            "قیمت معتبر نیست.",
-          ),
+          price:
+            formula != null
+              ? 0
+              : integer(
+                  row.price,
+                  v.active === false ? 0 : 1,
+                  1e12,
+                  "قیمت معتبر نیست.",
+                ),
           days: integer(row.days, 1, 365, "زمان چاپ معتبر نیست."),
         };
       });
+      const pricing = priceRows(formula, fieldsFor(current), variants);
       if (
         !(
           await Products.updateOne(
             { _id: current._id, revision },
-            { $set: { variants }, $inc: { revision: 1 } },
+            { $set: { variants, pricing }, $inc: { revision: 1 } },
             { runValidators: true },
           )
         ).matchedCount
@@ -299,6 +352,12 @@ async function change(data: Input, me: Viewer) {
           !isDeepStrictEqual(raw.fields, existing.fields)
         )
           forbidden();
+        if (
+          raw.pricing !== undefined &&
+          !isDeepStrictEqual(raw.pricing, existing.pricing)
+        )
+          forbidden();
+        raw.pricing = existing.pricing;
         raw.fields = existing.fields;
         raw.variants = existing.variants;
       }
@@ -338,6 +397,17 @@ async function change(data: Input, me: Viewer) {
     }
     case "order": {
       const status = text(data.status);
+      const updates: Record<string, string> = { status };
+      for (const field of ["tracking", "review"]) {
+        const value = data[field];
+        if (value === undefined) continue;
+        if (
+          typeof value !== "string" ||
+          value.length > (field === "tracking" ? 64 : 300)
+        )
+          throw new Problem("اطلاعات پیگیری معتبر نیست.");
+        updates[field] = value.trim();
+      }
       if (!Object.hasOwn(statuses, status))
         throw new Problem("وضعیت سفارش نامعتبر است.");
       const result = await Purchases.updateOne(
@@ -346,7 +416,7 @@ async function change(data: Input, me: Viewer) {
           status: { $ne: "cart" },
           revision: version(data.revision),
         },
-        { $set: { status }, $inc: { revision: 1 } },
+        { $set: updates, $inc: { revision: 1 } },
         { runValidators: true },
       );
       if (!result.matchedCount) throw conflict();

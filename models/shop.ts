@@ -1,3 +1,6 @@
+import { addressSchema } from "./user";
+import { fileInfoSchema } from "./artwork";
+import type { Address } from "@/lib/types";
 import { Schema, model, models, type Model } from "mongoose";
 import { statuses } from "@/lib/admin-types";
 import type { CartItem, Product } from "@/lib/types";
@@ -37,6 +40,30 @@ const productSchema = new Schema<Listing>(
     revision: { type: Number, default: 0 },
     active: { type: Boolean, default: false },
     images: { type: [String], default: undefined },
+    pricing: {
+      type: new Schema(
+        {
+          base: { ...integer, min: 0 },
+          rules: [
+            new Schema(
+              {
+                field: required,
+                value: required,
+                kind: {
+                  type: String,
+                  enum: ["fixed", "percent", "multiplier"],
+                  required: true,
+                },
+                amount: { type: Number, required: true },
+              },
+              { _id: false },
+            ),
+          ],
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     fields: {
       type: [
         new Schema(
@@ -84,6 +111,12 @@ export const Products =
 
 // A cart becomes an order in one atomic update, also on standalone MongoDB.
 type Purchase = {
+  authority?: string;
+  requestedAt?: Date;
+  paidRef?: string;
+  paidAt?: Date;
+  tracking?: string;
+  review?: string;
   owner: string;
   status: "cart" | keyof typeof statuses;
   revision: number;
@@ -91,10 +124,18 @@ type Purchase = {
   number?: string;
   total?: number;
   customer?: { name: string; phone: string };
+  address?: Address;
+  filesConfirmedAt?: Date;
   submittedAt?: Date;
 };
 const purchaseSchema = new Schema<Purchase>(
   {
+    authority: { type: String, unique: true, sparse: true },
+    requestedAt: Date,
+    paidRef: String,
+    paidAt: Date,
+    tracking: String,
+    review: String,
     owner: required,
     status: {
       type: String,
@@ -104,7 +145,12 @@ const purchaseSchema = new Schema<Purchase>(
     revision: { type: Number, default: 0 },
     items: [
       new Schema(
-        { ...variant, title: required, slug: required },
+        {
+          ...variant,
+          title: required,
+          slug: required,
+          files: { type: [fileInfoSchema], default: undefined },
+        },
         { _id: false },
       ),
     ],
@@ -112,9 +158,13 @@ const purchaseSchema = new Schema<Purchase>(
     total: integer,
     customer: { name: String, phone: String },
     submittedAt: Date,
+    address: addressSchema,
+    filesConfirmedAt: Date,
   },
   { timestamps: true, minimize: false },
 );
+purchaseSchema.index({ "items.files.id": 1 });
+purchaseSchema.index({ owner: 1, submittedAt: -1 });
 purchaseSchema.path("total").required(false);
 purchaseSchema.index(
   { owner: 1, status: 1 },

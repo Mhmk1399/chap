@@ -5,9 +5,17 @@ import { useState } from "react";
 import { ShoppingBag, Clock3 } from "lucide-react";
 import { api, fa, money, message, Status, useShop } from "@/components/store";
 import { Gallery } from "@/components/gallery";
-import type { Cart, Product } from "@/lib/types";
+import type { Cart, Product, Variant } from "@/lib/types";
 import { fieldsFor } from "@/lib/variants";
 import styles from "./options.module.css";
+
+function priceDifference(delta: number) {
+  if (delta === 0) return "هم‌قیمت";
+  // Keep the sign to the left of the number in RTL text and native option menus.
+  return (
+    "\u2066" + (delta > 0 ? "+" : "−") + fa(Math.abs(delta)) + "\u2069 تومان"
+  );
+}
 
 export default function Detail() {
   const { slug } = useParams<{ slug: string }>();
@@ -57,6 +65,11 @@ function Configure({ product: p }: { product: Product }) {
           <h1>{p.title}</h1>
           <p>{p.description}</p>
 
+          {fields.length > 0 && (
+            <p className={styles.guide}>
+              مبلغ کنار هر گزینه، تغییر قیمت نسبت به انتخاب فعلی شماست.
+            </p>
+          )}
           {fields.map(({ name, values, hint, display }, index) => {
             const earlier = fields.slice(0, index);
             const available = p.variants.filter((v) =>
@@ -64,24 +77,39 @@ function Configure({ product: p }: { product: Product }) {
                 (f) => v.options[f.name] === selected.options[f.name],
               ),
             );
-            const valid = new Set(available.map((v) => v.options[name]));
-            const choices = values.filter((value) => valid.has(value));
-            const hintId = hint ? "hint-" + index : undefined;
-            function choose(value: string) {
-              let candidates = available.filter(
-                (v) => v.options[name] === value,
-              );
-              // Keep later choices whenever they are compatible with the new one.
+            const groups = new Map<string, Variant[]>();
+            for (const variant of available) {
+              const value = variant.options[name];
+              const group = groups.get(value);
+              if (group) group.push(variant);
+              else groups.set(value, [variant]);
+            }
+            const choices = values.flatMap((value) => {
+              let candidates = groups.get(value) ?? [];
+              if (!candidates.length) return [];
+              // The preview and the click use the very same compatible variant.
               for (const field of fields.slice(index + 1)) {
                 const matching = candidates.filter(
                   (v) => v.options[field.name] === selected.options[field.name],
                 );
                 if (matching.length) candidates = matching;
               }
-              if (candidates.length) {
-                select(candidates[0]);
-                setError("");
-              }
+              const target = candidates[0];
+              const delta = target.price - selected.price;
+              const current = value === selected.options[name];
+              return [
+                {
+                  value,
+                  target,
+                  current,
+                  label: current ? "انتخاب شما" : priceDifference(delta),
+                },
+              ];
+            });
+            const hintId = hint ? "hint-" + index : undefined;
+            function choose(target: Variant) {
+              select(target);
+              setError("");
             }
             return (
               <fieldset key={name} disabled={busy} aria-describedby={hintId}>
@@ -90,36 +118,63 @@ function Configure({ product: p }: { product: Product }) {
                   <select
                     value={selected.options[name]}
                     aria-label={name}
-                    onChange={(e) => choose(e.target.value)}
+                    onChange={(e) =>
+                      choose(choices[e.target.selectedIndex].target)
+                    }
                   >
-                    {choices.map((value) => (
+                    {choices.map(({ value, label }) => (
                       <option key={value} value={value}>
-                        {value}
+                        {value} · {label}
                       </option>
                     ))}
                   </select>
                 ) : (
-                  choices.map((value) => (
-                    <button
-                      type="button"
-                      key={value}
-                      aria-pressed={selected.options[name] === value}
-                      onClick={() => choose(value)}
-                    >
-                      {value}
-                    </button>
-                  ))
+                  <div className={styles.choices}>
+                    {choices.map(({ value, target, current, label }) => (
+                      <button
+                        type="button"
+                        key={value}
+                        aria-pressed={current}
+                        onClick={() => choose(target)}
+                      >
+                        <bdi>{value}</bdi>
+                        <span className={styles.delta}>{label}</span>
+                      </button>
+                    ))}
+                  </div>
                 )}
                 {hint && <small id={hintId}>{hint}</small>}
               </fieldset>
             );
           })}
-          <div className="sum" aria-live="polite">
-            <span>
-              <Clock3 size={18} />
-              {fa(selected.days)} روز کاری
-            </span>
-            <strong>{money(selected.price)}</strong>
+          <div
+            className={styles.summary}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {fields.length > 0 && (
+              <dl>
+                {fields.map(({ name }) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>
+                      <bdi>{selected.options[name]}</bdi>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            <div className={"sum " + styles.total}>
+              <div>
+                <b>قیمت نهایی چاپ</b>
+                <span>
+                  <Clock3 size={18} />
+                  {fa(selected.days)} روز کاری
+                </span>
+              </div>
+              <strong>{money(selected.price)}</strong>
+            </div>
           </div>
           <button className="action" disabled={busy || !cart} onClick={add}>
             <ShoppingBag size={20} />

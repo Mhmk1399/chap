@@ -30,3 +30,68 @@
   margin-top: 7px;
   font-size: 14px;
 }
+.guide {
+  font-size: 14px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 8px;
+}
+.configuration fieldset .choices button {
+  margin: 0;
+  padding: 7px 10px;
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 700;
+}
+.delta {
+  display: block;
+  font-size: 13px;
+  line-height: 1.55;
+  font-weight: 500;
+  color: var(--ocean);
+}
+.summary {
+  background: var(--surface);
+  padding: 16px 18px;
+  border-radius: 12px;
+  margin: 22px 0 14px;
+}
+.summary dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 14px;
+  margin: 0 0 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.summary dl div {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.summary dt {
+  color: var(--muted);
+}
+.summary dd {
+  margin: 0;
+  font-weight: 650;
+}
+.summary .total {
+  margin: 0;
+  flex-wrap: wrap;
+}
+.summary .total span {
+  font-size: 13px;
+  gap: 5px;
+  color: var(--muted);
+}
+.summary .total strong {
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}

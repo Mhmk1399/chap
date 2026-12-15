@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
+  UserRound,
   ShoppingBag,
   Search,
   X,
@@ -10,6 +11,7 @@ import {
   Layers,
   ArrowLeft,
 } from "lucide-react";
+import accountStyle from "@/app/account/account.module.css";
 import type { Cart, Product } from "@/lib/types";
 
 export const fa = (n: number) => n.toLocaleString("fa-IR");
@@ -35,6 +37,7 @@ export function message(e: unknown) {
     : "اتصال به فروشگاه برقرار نشد. دوباره تلاش کنید.";
 }
 const Context = createContext<{
+  management: boolean | null;
   products: Product[];
   cart: Cart | null;
   setCart: (cart: Cart) => void;
@@ -66,6 +69,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 function Store({ children }: { children: React.ReactNode }) {
+  const [management, setManagement] = useState<boolean | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [pending, setPending] = useState(true);
   const [error, setError] = useState("");
@@ -76,6 +80,9 @@ function Store({ children }: { children: React.ReactNode }) {
   const [query, setQuery] = useState("");
   useEffect(() => {
     let active = true;
+    api<{ management: boolean }>("admin/session")
+      .then((d) => active && setManagement(d.management))
+      .catch(() => active && setManagement(false));
     api<{ products: Product[] }>("products")
       .then((result) => active && setProducts(result.products))
       .catch((e) => active && setError(message(e)))
@@ -89,7 +96,7 @@ function Store({ children }: { children: React.ReactNode }) {
   }, []);
   return (
     <Context.Provider
-      value={{ cart, setCart, cartError, products, pending, error }}
+      value={{ management, cart, setCart, cartError, products, pending, error }}
     >
       <header>
         <div className="wrap nav">
@@ -122,6 +129,14 @@ function Store({ children }: { children: React.ReactNode }) {
               <Search size={20} />
             </button>
           </form>
+          <Link
+            className={accountStyle.navLink}
+            href={management ? "/admin" : "/account"}
+            aria-label={management ? "پنل مدیریت" : "حساب کاربری"}
+          >
+            <UserRound size={21} />
+            <span>{management ? "پنل مدیریت" : "حساب کاربری"}</span>
+          </Link>
           <Link className="basket" href="/cart" aria-label="سبد خرید">
             <ShoppingBag size={21} />
             <span>سبد خرید</span>
@@ -146,11 +161,16 @@ function Store({ children }: { children: React.ReactNode }) {
           <li>محصول مورد نظرتان را انتخاب کنید.</li>
           <li>مشخصات و تیراژ را تنظیم کنید تا هزینه و زمان چاپ را ببینید.</li>
           <li>
-            محصول را به سبد اضافه کنید و نام و شماره همراهتان را وارد کنید.
+            محصول را به سبد اضافه کنید. برای پیوست فایل چاپ و استفاده از نشانی
+            ذخیره‌شده وارد حساب شوید.
           </li>
           <li>
-            پس از ثبت درخواست، شماره پیگیری را نگه دارید. هماهنگی فایل و پرداخت
-            بعداً انجام می‌شود.
+            برای ثبت مهمان، نام و شماره همراهتان را وارد کنید. فایل را بعداً
+            هماهنگ کنید.
+          </li>
+          <li>
+            پس از ثبت درخواست، شماره پیگیری را نگه دارید. پرداخت در مرحله بعد
+            هماهنگ می‌شود.
           </li>
         </ol>
         <Link

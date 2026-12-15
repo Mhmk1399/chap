@@ -1,6 +1,8 @@
 "use client";
+import { OptionList } from "./option-list";
 import { ProductImages } from "./product-images";
-import { useState } from "react";
+import { PriceEditor, quote, usePricing } from "./price-editor";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Plus,
@@ -13,6 +15,7 @@ import {
 import type { AdminProduct, Category } from "@/lib/admin-types";
 import type { OptionField, Variant } from "@/lib/types";
 import {
+  MAX_FIELDS,
   fieldsFor,
   generateVariants,
   validateFields,
@@ -32,10 +35,11 @@ type Props = {
   addCategory: () => void;
   onSave: (product: AdminProduct) => Promise<void>;
 };
-type Field = OptionField & { raw: string };
+let fieldKey = 0;
+type Field = OptionField & { key: number };
 const fieldDraft = (f: OptionField): Field => ({
   ...f,
-  raw: f.values.join("، "),
+  key: ++fieldKey,
 });
 const example: OptionField[] = [
   {
@@ -79,25 +83,151 @@ export function ProductForm({
   const [fields, setFields] = useState<Field[]>(() =>
     fieldsFor(initial).map(fieldDraft),
   );
+  const lastName = useRef<HTMLInputElement>(null);
+  const focusNewField = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusNewField.current) return;
+    focusNewField.current = false;
+    const input = lastName.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.closest(".definition")?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  }, [fields.length]);
   const [source, setSource] = useState(() => shape(fields));
   const [rows, setRows] = useState<Rate[]>(() =>
     (initial.variants.length ? initial.variants : generateVariants([], [])).map(
       draft,
     ),
   );
+  const [savedShape, setSavedShape] = useState(() =>
+    initial.variants.length
+      ? initial.variants.map((v) => signature(v.options))
+      : ["[]"],
+  );
   const [error, setError] = useState("");
   const [buildError, setBuildError] = useState("");
   const [batch, setBatch] = useState(0);
   const creating = initial.revision === undefined;
   const count = combinationCount(fields);
-  const dirty = shape(fields) !== source;
+  const settings = usePricing(initial.pricing, creating);
+  const formula = mode === "all" && settings.formula;
+  const changed = shape(fields) !== source;
+  const dirty = changed && !formula;
+  const savedFields = fieldsFor(initial);
+  let autoError = "";
+  let displayRows = rows;
+  let cleanFields: OptionField[] = [];
+  if (formula) {
+    try {
+      cleanFields = validateFields(plain(fields));
+      const cached = new Map(rows.map((r) => [signature(r.options), r]));
+      if (!changed) {
+        displayRows = savedShape.map((k) => cached.get(k)!);
+      } else {
+        const all = generateVariants(cleanFields);
+        // An absent legacy combination is not a request to activate it.
+        displayRows = all.map((v) => {
+          const retained = cached.get(signature(v.options));
+          if (retained) return { ...retained, options: v.options };
+          const existed =
+            initial.variants.length &&
+            savedFields.length === cleanFields.length &&
+            savedFields.every((f) => f.values.includes(v.options[f.name]));
+          return draft(existed ? { ...v, active: false } : v);
+        });
+      }
+    } catch (e) {
+      autoError = labelError(e);
+      displayRows = [];
+    }
+  }
+  const preview = quote(settings, cleanFields, displayRows);
+  function switchMode(next: boolean) {
+    if (!next && autoError) {
+      // Ignore transient combinations when switching out of an incomplete field.
+      const saved = new Set(savedShape);
+      setRows(rows.filter((r) => saved.has(signature(r.options))));
+    } else if (!next) {
+      const retained = new Map(
+        rows.map((r) => [signature(r.options), r.price]),
+      );
+      setRows(
+        preview.rows.map((r) => ({
+          ...r,
+          price: r.price || retained.get(signature(r.options)) || "",
+        })),
+      );
+      setSource(shape(fields));
+      setSavedShape(preview.rows.map((r) => signature(r.options)));
+    }
+    settings.setFormula(next);
+    setBatch(batch + 1);
+    setBuildError("");
+    setError("");
+  }
+  function changeRates(next: Rate[]) {
+    if (!formula) setRows(next);
+    else {
+      const cached = new Map(rows.map((r) => [signature(r.options), r]));
+      for (const r of next) {
+        const key = signature(r.options);
+        cached.set(key, { ...r, price: cached.get(key)?.price ?? "" });
+      }
+      setRows([...cached.values()]);
+    }
+    setError("");
+  }
   function update(next: Field[]) {
     setFields(next);
     setBuildError("");
     setError("");
   }
+  function addField() {
+    if (fields.length >= MAX_FIELDS) return;
+    focusNewField.current = true;
+    update([
+      ...fields,
+      fieldDraft({ name: "", values: [], display: "buttons", hint: "" }),
+    ]);
+  }
   function modify(i: number, patch: Partial<Field>) {
     update(fields.map((f, j) => (i === j ? { ...f, ...patch } : f)));
+  }
+  function changeOptions(
+    index: number,
+    values: string[],
+    rename?: { from: string; to: string },
+  ) {
+    const field = fields[index].name.trim();
+    const next = fields.map((f, i) => (i === index ? { ...f, values } : f));
+    if (
+      rename &&
+      field &&
+      fields.filter((f) => f.name.trim() === field).length === 1
+    ) {
+      const { from, to } = rename;
+      settings.renameValue(field, from, to);
+      const keys = new Map<string, string>();
+      const retained = rows
+        .filter((row) => row.options[field] !== to)
+        .map((row) => {
+          if (row.options[field] !== from) return row;
+          const options = { ...row.options, [field]: to };
+          keys.set(signature(row.options), signature(options));
+          return { ...row, options };
+        });
+      setRows(retained);
+      setSavedShape((prev) =>
+        Array.from(new Set(prev.map((k) => keys.get(k) ?? k))),
+      );
+      if (!changed) setSource(shape(next));
+    }
+    update(next);
   }
   function move(i: number, j: number) {
     const next = fields.slice();
@@ -127,6 +257,7 @@ export function ProductForm({
       )
         return;
       setRows(rebuilt);
+      setSavedShape(rebuilt.map((r) => signature(r.options)));
       setSource(shape(fields));
       setBuildError("");
       setError("");
@@ -167,7 +298,9 @@ export function ProductForm({
             return setError(
               "برای ثبت تغییرات ویژگی‌ها، ابتدا ترکیب‌ها را بسازید.",
             );
-          const variants = rows.map(variant);
+          if (autoError || preview.error)
+            return setError(autoError || preview.error);
+          const variants = preview.rows.map(variant);
           const invalid = variants.findIndex(
             (v) =>
               !Number.isSafeInteger(v.price) ||
@@ -190,6 +323,7 @@ export function ProductForm({
             ...product,
             slug: read("slug"),
             fields: clean,
+            pricing: preview.pricing,
             variants,
           });
         } catch (e) {
@@ -299,18 +433,8 @@ export function ProductForm({
                 <button
                   type="button"
                   className="primary"
-                  disabled={fields.length >= 20}
-                  onClick={() =>
-                    update([
-                      ...fields,
-                      fieldDraft({
-                        name: "",
-                        values: [],
-                        display: "buttons",
-                        hint: "",
-                      }),
-                    ])
-                  }
+                  disabled={fields.length >= MAX_FIELDS}
+                  onClick={addField}
                 >
                   <Plus />
                   افزودن ویژگی
@@ -324,12 +448,12 @@ export function ProductForm({
               </p>
             ) : (
               <p>
-                مقدارهای هر ویژگی را با ویرگول یا خط جدید جدا کنید. ترتیب
-                ویژگی‌ها در فروشگاه هم همین است.
+                برای ثبت هر گزینه روی «افزودن گزینه» بزنید یا کلید Enter را فشار
+                دهید.
               </p>
             )}
             {fields.map((f, i) => (
-              <div className="definition" key={i}>
+              <div className="definition" key={f.key}>
                 <div className="field-actions">
                   <b>ویژگی {fa(i + 1)}</b>
                   <button
@@ -362,6 +486,7 @@ export function ProductForm({
                   <label>
                     نام ویژگی
                     <input
+                      ref={i === fields.length - 1 ? lastName : undefined}
                       aria-label={"نام ویژگی " + (i + 1)}
                       value={f.name}
                       placeholder="مثلاً جنس"
@@ -394,26 +519,32 @@ export function ProductForm({
                     />
                   </label>
                 </div>
-                <label>
-                  مقدارها · {fa(f.values.length)} گزینه
-                  <textarea
-                    rows={2}
-                    aria-label={"مقدارهای ویژگی " + (i + 1)}
-                    value={f.raw}
-                    placeholder="گلاسه، کتان، کرافت"
-                    onChange={(e) =>
-                      modify(i, {
-                        raw: e.target.value,
-                        values: e.target.value
-                          .split(/[،,\n]/)
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                  />
-                </label>
+                <OptionList
+                  settings={settings}
+                  field={f.name.trim()}
+                  enable={() => switchMode(true)}
+                  title={f.name || "ویژگی " + fa(i + 1)}
+                  values={f.values}
+                  change={(values, rename) => changeOptions(i, values, rename)}
+                />
               </div>
             ))}
+            {fields.length > 0 && (
+              <div className="field-more">
+                {fields.length < MAX_FIELDS && (
+                  <button type="button" className="plain" onClick={addField}>
+                    <Plus />
+                    افزودن ویژگی بعدی
+                  </button>
+                )}
+                <span role="status">
+                  {fields.length === MAX_FIELDS
+                    ? "به سقف ویژگی‌ها رسیدید. "
+                    : ""}
+                  {fa(fields.length)} از {fa(MAX_FIELDS)} ویژگی
+                </span>
+              </div>
+            )}
             {fields.length > 0 && (
               <div className="field-preview">
                 <strong>
@@ -445,12 +576,17 @@ export function ProductForm({
                 <strong aria-live="polite">
                   {count > 2000 ? "بیش از ۲٬۰۰۰" : fa(count)} ترکیب ممکن
                 </strong>
-                <button type="button" className="primary" onClick={generate}>
-                  <Grid2x2 />
-                  ساخت ترکیب‌ها
-                </button>
+                {formula ? (
+                  <small>ترکیب‌ها به‌صورت خودکار ساخته می‌شوند.</small>
+                ) : (
+                  <button type="button" className="primary" onClick={generate}>
+                    <Grid2x2 />
+                    ساخت ترکیب‌ها
+                  </button>
+                )}
               </div>
             )}
+            {autoError && <p role="alert">{autoError}</p>}
             {buildError ? (
               <p role="alert">{buildError}</p>
             ) : (
@@ -462,15 +598,20 @@ export function ProductForm({
               )
             )}
           </div>
-          {!dirty && (
+          <PriceEditor
+            settings={settings}
+            fields={cleanFields}
+            result={preview}
+            onMode={switchMode}
+            numbered
+          />
+          {!dirty && !autoError && (
             <Rates
-              key={batch}
-              rows={rows}
-              setRows={(r) => {
-                setRows(r);
-                setError("");
-              }}
-              fields={fields}
+              key={batch + ":" + shape(fields)}
+              formula={formula}
+              rows={preview.rows}
+              setRows={changeRates}
+              fields={formula ? cleanFields : fields}
             />
           )}
         </>

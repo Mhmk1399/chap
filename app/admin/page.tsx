@@ -3,6 +3,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Layers,
+  Menu,
+  X,
+  CalendarDays,
   UsersRound,
   Tags,
   UserRound,
@@ -23,6 +26,7 @@ import {
   ChevronLeft,
 } from "lucide-react";
 import {
+  panelSections,
   statuses,
   type AdminData,
   type AdminProduct,
@@ -32,7 +36,10 @@ import { fa, money, message } from "@/components/store";
 import { ProductForm } from "./product-form";
 import { Users } from "./users";
 import { Prices } from "./prices";
+import { addressText, FileLink } from "@/app/account/shared";
+import { Dashboard } from "./dashboard";
 import "./admin.css";
+import "./dashboard.css";
 
 const sections = {
   dashboard: ["پیشخوان", LayoutDashboard],
@@ -53,14 +60,25 @@ const brand = (
 export default function Admin() {
   const [data, setData] = useState<AdminData | null>(null);
   const [busy, setBusy] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [menu, showMenu] = useState(false);
+  useEffect(() => {
+    if (!menu) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") showMenu(false);
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [menu]);
   const [currentTab, setTab] = useState<Section>("dashboard");
   const [editor, setEditor] = useState<AdminProduct | null>(null);
   const [visible, setVisible] = useState(false);
   const [filter, setFilter] = useState("");
   function go(to: Section, status = "") {
     setEditor(null);
+    showMenu(false);
     setTab(to);
     setError("");
     setNotice("");
@@ -96,12 +114,19 @@ export default function Admin() {
       setError(message(e));
       return false;
     } finally {
+      setLoading(false);
       setBusy(false);
     }
   }
   useEffect(() => {
     void request();
   }, []);
+  if (!data && loading)
+    return (
+      <div className="status" role="status">
+        در حال بررسی دسترسی…
+      </div>
+    );
   if (!data)
     return (
       <div className="admin admin-login">
@@ -117,7 +142,7 @@ export default function Admin() {
         >
           {brand}
           <h1>ورود به پنل مدیریت</h1>
-          <label htmlFor="username">نام کاربری</label>
+          <label htmlFor="username">نام کاربری یا موبایل</label>
           <input
             id="username"
             name="username"
@@ -160,9 +185,7 @@ export default function Admin() {
   }
   const { products, categories, orders } = data;
   const { me } = data;
-  const allowed = (Object.keys(sections) as Section[]).filter((k) =>
-    k === "users" ? me.owner : me.permissions[k] !== "none",
-  );
+  const allowed = panelSections(me);
   const tab = allowed.includes(currentTab) ? currentTab : allowed[0];
   const editProduct = me.permissions.products === "write";
   const editAll = editProduct && me.permissions.prices === "write";
@@ -172,6 +195,8 @@ export default function Admin() {
   const newButton = canCreate && (
     <button
       className="primary"
+      aria-label="افزودن محصول"
+      title="افزودن محصول"
       onClick={() =>
         open({
           title: "",
@@ -189,15 +214,29 @@ export default function Admin() {
   );
   const pending = orders.filter((o) => o.status === "pending").length;
   return (
-    <div className="admin admin-app">
-      <aside>
+    <div className={"admin admin-app" + (menu ? " drawer-open" : "")}>
+      {menu && (
+        <button
+          className="drawer-mask"
+          aria-label="بستن فهرست"
+          onClick={() => showMenu(false)}
+        />
+      )}
+      <aside id="panel-nav">
+        <button
+          className="drawer-close"
+          aria-label="بستن منو"
+          onClick={() => showMenu(false)}
+        >
+          <X />
+        </button>
         {brand}
         <div className="account">
           <UserRound />
           <div>
             {me.name}
             <small>
-              <bdi>{me.username}</bdi>
+              {me.roleName} · <bdi>{me.username}</bdi>
             </small>
           </div>
         </div>
@@ -213,11 +252,20 @@ export default function Admin() {
               >
                 <Icon />
                 {label}
+                {k === "orders" && pending > 0 && (
+                  <b className="desk-badge">{fa(pending)}</b>
+                )}
               </button>
             );
           })}
         </nav>
         <div className="aside-bottom">
+          {me.username.startsWith("09") && (
+            <Link href="/account?view=shop">
+              <UserRound />
+              حساب شخصی
+            </Link>
+          )}
           <Link href="/">
             <ArrowUpLeft />
             فروشگاه
@@ -230,21 +278,52 @@ export default function Admin() {
       </aside>
       <main>
         <div className="admin-head">
-          <h1>
-            {editor
-              ? editor.revision === undefined
-                ? "محصول جدید"
-                : editProduct
-                  ? "ویرایش محصول"
-                  : "مشاهده محصول"
-              : tab
-                ? sections[tab][0]
-                : "حساب من"}
-          </h1>
+          <button
+            className="drawer-trigger"
+            aria-label="منوی مدیریت"
+            aria-expanded={menu}
+            aria-controls="panel-nav"
+            onClick={() => showMenu(true)}
+          >
+            <Menu />
+          </button>
+          <div className="desk-heading">
+            <h1>
+              {editor
+                ? editor.revision === undefined
+                  ? "محصول جدید"
+                  : editProduct
+                    ? "ویرایش محصول"
+                    : "مشاهده محصول"
+                : tab
+                  ? tab === "dashboard"
+                    ? "پیشخوان " + me.roleName
+                    : sections[tab][0]
+                  : "حساب من"}
+            </h1>
+            {tab === "dashboard" && (
+              <span>
+                <CalendarDays />
+                {new Date().toLocaleDateString("fa-IR", {
+                  weekday: "long",
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                  timeZone: "Asia/Tehran",
+                })}
+              </span>
+            )}
+          </div>
+          {tab === "dashboard" && newButton}
           {!editor && (
-            <button className="plain" disabled={busy} onClick={() => request()}>
+            <button
+              className="plain desk-refresh"
+              aria-label="به‌روزرسانی"
+              title="به‌روزرسانی"
+              disabled={busy}
+              onClick={() => request()}
+            >
               <RefreshCw />
-              به‌روزرسانی
             </button>
           )}
         </div>
@@ -269,7 +348,7 @@ export default function Admin() {
             </p>
           )}
           {tab === "users" && me.owner && (
-            <Users users={data.users} save={request} />
+            <Users roles={data.roles} users={data.users} save={request} />
           )}
           {tab === "prices" && (
             <Prices
@@ -279,81 +358,19 @@ export default function Admin() {
             />
           )}
           {tab === "dashboard" && (
-            <>
-              {allowed.length === 1 ? (
-                <p className="panel">
-                  برای مشاهده اطلاعات فروشگاه، از مدیر اصلی دسترسی بخش‌های مورد
-                  نیازتان را بخواهید.
-                </p>
-              ) : (
-                <div className="metrics">
-                  {allowed.includes("orders") && (
-                    <>
-                      <button onClick={() => go("orders", "pending")}>
-                        <span>در انتظار بررسی</span>
-                        <strong>{fa(pending)}</strong>
-                        <ClipboardList />
-                      </button>
-                      <button onClick={() => go("orders")}>
-                        <span>کل سفارش‌ها</span>
-                        <strong>{fa(orders.length)}</strong>
-                        <ChevronLeft />
-                      </button>
-                    </>
-                  )}
-                  {allowed.includes("products") && (
-                    <button onClick={() => go("products")}>
-                      <span>محصولات فعال</span>
-                      <strong>
-                        {fa(products.filter((p) => p.active).length)}
-                      </strong>
-                      <ChevronLeft />
-                    </button>
-                  )}
-                  {!allowed.includes("products") &&
-                    allowed.includes("prices") && (
-                      <button onClick={() => go("prices")}>
-                        <span>قیمت محصولات</span>
-                        <strong>{fa(products.length)}</strong>
-                        <ChevronLeft />
-                      </button>
-                    )}
-                  {allowed.includes("categories") && (
-                    <button onClick={() => go("categories")}>
-                      <span>دسته‌بندی‌ها</span>
-                      <strong>{fa(categories.length)}</strong>
-                      <ChevronLeft />
-                    </button>
-                  )}
-                </div>
-              )}
-              {allowed.includes("orders") && (
-                <div className="panel">
-                  <div className="bar">
-                    <h2>تازه‌ترین سفارش‌ها</h2>
-                    <button className="plain" onClick={() => go("orders")}>
-                      همه سفارش‌ها
-                      <ChevronLeft />
-                    </button>
-                  </div>
-                  <Orders
-                    writable={editOrder}
-                    orders={orders.slice(0, 5)}
-                    save={request}
-                    compact
-                  />
-                </div>
-              )}
-              {allowed.includes("products") && (
-                <div className="panel">
-                  <div className="bar">
-                    <h2>فهرست محصولات</h2>
-                    {newButton}
-                  </div>
-                  <ProductList data={data} open={open} save={request} compact />
-                </div>
-              )}
-            </>
+            <Dashboard
+              data={data}
+              go={go}
+              open={open}
+              recent={
+                <Orders
+                  writable={editOrder}
+                  orders={orders.slice(0, 4)}
+                  save={request}
+                  compact
+                />
+              }
+            />
           )}
           {tab === "categories" && <Categories data={data} save={request} />}
           {tab === "products" &&
@@ -710,14 +727,16 @@ function Orders({
                   className="actions"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const next = new FormData(e.currentTarget).get("next");
-                    if (next === o.status) return;
+                    const form = new FormData(e.currentTarget);
+                    const next = form.get("next");
                     if (next !== "cancelled" || confirm("سفارش لغو شود؟"))
                       save({
                         action: "order",
                         number: o.number,
                         revision: o.revision,
                         status: next,
+                        tracking: form.get("tracking"),
+                        review: form.get("review"),
                       });
                   }}
                 >
@@ -728,10 +747,40 @@ function Orders({
                   >
                     <Options />
                   </select>
+                  <input
+                    name="review"
+                    aria-label="نتیجه بررسی فایل برای مشتری"
+                    placeholder="نتیجه بررسی فایل برای مشتری"
+                    defaultValue={o.review}
+                    maxLength={300}
+                  />
+                  <input
+                    name="tracking"
+                    aria-label="کد رهگیری ارسال"
+                    placeholder="کد رهگیری ارسال"
+                    defaultValue={o.tracking}
+                    maxLength={64}
+                  />
                   <button className="primary">ثبت وضعیت</button>
                 </form>
               )}
             </div>
+            {o.paidRef && (
+              <p>
+                پرداخت شد · شماره مرجع <bdi>{o.paidRef}</bdi>
+              </p>
+            )}
+            {!writable && (
+              <p>
+                {o.review} {o.tracking}
+              </p>
+            )}
+            {o.address && (
+              <div className="row">
+                <strong>نشانی</strong>
+                <span>{addressText(o.address)}</span>
+              </div>
+            )}
             {o.items.map((i) => (
               <div className="row" key={i.sku}>
                 <b>{i.title}</b>
@@ -742,6 +791,13 @@ function Orders({
                   · {fa(i.days)} روز کاری
                 </span>
                 <b>{money(i.price)}</b>
+                {writable &&
+                  i.files?.map((file) => (
+                    <div key={file.id}>
+                      <FileLink file={file} admin />
+                      <small>{file.specs}</small>
+                    </div>
+                  ))}
               </div>
             ))}
           </div>

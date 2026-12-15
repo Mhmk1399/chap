@@ -1,65 +1,14 @@
 import { publishedProduct, signature } from "./variants";
-import { createHash, randomBytes } from "node:crypto";
-import { cookies } from "next/headers";
-import { connect } from "./db";
+import { randomBytes } from "node:crypto";
+
 import { Categories, Products, Purchases } from "@/models/shop";
 import type { CartItem, Product } from "./types";
 
-export class Problem extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message);
-  }
-}
-
-export async function endpoint(action: () => Promise<unknown>) {
-  try {
-    await connect();
-    return Response.json(await action(), {
-      headers: { "Cache-Control": "private, no-store" },
-    });
-  } catch (e) {
-    if (e instanceof Problem)
-      return Response.json({ error: e.message }, { status: e.status });
-    console.error(
-      "Shop request failed",
-      e instanceof Error ? e.name : "Unknown",
-    );
-    return Response.json(
-      { error: "ارتباط با فروشگاه برقرار نشد. دوباره تلاش کنید." },
-      { status: 503 },
-    );
-  }
-}
-
-export async function input(request: Request) {
-  if (!request.headers.get("content-type")?.startsWith("application/json"))
-    throw new Problem("فرمت درخواست نامعتبر است.", 415);
-  const data = await request.json().catch(() => null);
-  if (!data || typeof data !== "object" || Array.isArray(data))
-    throw new Problem("درخواست نامعتبر است.");
-  return data as Record<string, unknown>;
-}
-
-async function owner(create = false) {
-  const jar = await cookies();
-  let token = jar.get("chap_guest")?.value;
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) {
-    if (!create) return null;
-    token = randomBytes(32).toString("hex");
-    jar.set("chap_guest", token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 2592000,
-    });
-  }
-  return createHash("sha256").update(token).digest("hex");
-}
-
+import { guestOwner } from "./guest";
+import { getAccount } from "./account";
+import { Artworks } from "@/models/artwork";
+import { Problem } from "./http";
+export { Problem, input, endpoint } from "./http";
 export async function listings() {
   const labels = new Map(
     (await Categories.find().lean()).map((c) => [c.id, c.title]),
@@ -100,7 +49,7 @@ export async function cart(action: "read" | "add" | "remove", sku?: unknown) {
     (typeof sku !== "string" || !sku || sku.length > 120)
   )
     throw new Problem("کد محصول معتبر نیست.");
-  const key = await owner(action === "add");
+  const key = (await getAccount())?.key ?? (await guestOwner(action === "add"));
   if (!key) return summarize([]);
   const filter = { owner: key, status: "cart" };
   if (action === "add") {
@@ -118,13 +67,20 @@ export async function cart(action: "read" | "add" | "remove", sku?: unknown) {
       { runValidators: true },
     );
   }
-  if (action === "remove")
-    await Purchases.updateOne(filter, {
+  if (action === "remove") {
+    const before = await Purchases.findOneAndUpdate(filter, {
       $pull: { items: { sku } },
       $inc: { revision: 1 },
     });
+    const removed = before?.items.find((i) => i.sku === sku)?.files;
+    if (removed?.length)
+      await Artworks.deleteMany({
+        owner: key,
+        _id: { $in: removed.map((f) => f.id) },
+      });
+  }
   const doc = await Purchases.findOne(filter).lean();
-  return summarize(doc?.items ?? []);
+  return { ...summarize(doc?.items ?? []), revision: doc?.revision ?? 0 };
 }
 
 export function customer(data: Record<string, unknown>) {
@@ -141,8 +97,23 @@ export function customer(data: Record<string, unknown>) {
 }
 
 export async function checkout(data: Record<string, unknown>) {
-  const contact = customer(data);
-  const key = await owner();
+  const user = await getAccount();
+  const contact = user
+    ? { name: user.account.name, phone: user.account.phone }
+    : customer(data);
+  const key = user?.key ?? (await guestOwner());
+  let address;
+  if (data.addressIndex != null) {
+    const i = data.addressIndex;
+    if (
+      !user ||
+      typeof i !== "number" ||
+      !Number.isInteger(i) ||
+      !user.account.addresses[i]
+    )
+      throw new Problem("نشانی معتبر انتخاب کنید.");
+    address = user.account.addresses[i];
+  }
   const draft =
     key && (await Purchases.findOne({ owner: key, status: "cart" }).lean());
   if (!draft || !draft.items.length)
@@ -164,6 +135,27 @@ export async function checkout(data: Record<string, unknown>) {
       "مشخصات یا قیمت تغییر کرده است. محصول را حذف و دوباره اضافه کنید.",
       409,
     );
+  if (user && data.revision !== draft.revision)
+    throw new Problem("سبد تغییر کرده است. صفحه را تازه‌سازی کنید.", 409);
+  const files = draft.items.flatMap((item) => item.files ?? []);
+  if (files.length) {
+    if (!user || data.confirmFiles !== true)
+      throw new Problem("فایل‌های چاپی را بررسی و تأیید کنید.");
+    if (
+      (await Artworks.countDocuments({
+        _id: { $in: files.map((f) => f.id) },
+        owner: key,
+      })) !== files.length
+    )
+      throw new Problem(
+        "یکی از فایل‌ها در دسترس نیست. دوباره بارگذاری کنید.",
+        409,
+      );
+  }
+  const snapshot = items.map((item, i) => ({
+    ...item,
+    files: draft.items[i].files,
+  }));
   const number = "CH-" + randomBytes(6).toString("hex").toUpperCase();
   const result = await Purchases.updateOne(
     { _id: draft._id, owner: key, status: "cart", revision: draft.revision },
@@ -171,7 +163,9 @@ export async function checkout(data: Record<string, unknown>) {
       $set: {
         status: "pending",
         customer: contact,
-        items,
+        items: snapshot,
+        address,
+        filesConfirmedAt: files.length ? new Date() : undefined,
         total,
         number,
         submittedAt: new Date(),

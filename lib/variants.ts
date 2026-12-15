@@ -8,7 +8,9 @@ export function combinationCount(fields: OptionField[]) {
 }
 
 // Used for products created before option definitions were stored separately.
-export function fieldsFor(product: Product): OptionField[] {
+export function fieldsFor(
+  product: Pick<Product, "fields" | "variants">,
+): OptionField[] {
   if (product.fields)
     return product.fields.map((f) => ({ ...f, values: [...f.values] }));
   return Object.keys(product.variants[0]?.options ?? {}).map((name) => ({

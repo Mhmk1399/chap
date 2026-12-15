@@ -1,0 +1,434 @@
+.admin-app {
+  background: color-mix(in srgb, var(--surface) 66%, var(--white));
+}
+.admin-app main {
+  padding: 30px clamp(22px, 3vw, 48px);
+}
+.admin-app aside {
+  padding: 26px 16px 18px;
+}
+.admin-app aside .account {
+  padding: 24px 10px 12px;
+  font-size: 14px;
+}
+.admin-app aside .account svg {
+  background: var(--ocean);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+}
+.admin-app aside .account small {
+  display: block;
+  font-size: 12px;
+}
+.admin-app aside nav {
+  gap: 6px;
+}
+.admin-app aside nav button {
+  border-radius: 10px;
+  font-size: 14px;
+  gap: 14px;
+}
+.admin-app aside nav button[aria-current] {
+  background: var(--ocean);
+  color: var(--white);
+}
+.admin-app aside .aside-bottom {
+  gap: 2px;
+}
+.admin-app aside .aside-bottom :is(button, a) {
+  font-size: 14px;
+  padding: 9px 14px;
+}
+.admin .desk-badge {
+  margin-inline-start: auto;
+  border-radius: 20px;
+  padding: 1px 8px;
+  background: var(--white);
+  color: var(--navy);
+}
+.admin-app .admin-head {
+  justify-content: start;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.desk-heading {
+  margin-inline-end: auto;
+}
+.admin .desk-heading h1 {
+  font-size: 25px;
+  line-height: 1.55;
+}
+.desk-heading span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+.admin .desk-heading svg {
+  width: 15px;
+  height: 15px;
+}
+.admin .desk-refresh {
+  height: 44px;
+  width: 44px;
+  border-radius: 10px;
+}
+.admin .admin-head .primary {
+  border-radius: 10px;
+  height: 44px;
+}
+.admin :is(.drawer-trigger, .drawer-close, .drawer-mask) {
+  display: none;
+}
+.workdesk,
+.desk-numbers,
+.desk-pair,
+.desk-catalog {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.desk-numbers {
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 16px;
+}
+.admin .desk-numbers button,
+.desk-panel {
+  background: var(--white);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, var(--white));
+  border-radius: 17px;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--navy) 3%, transparent);
+  min-width: 0;
+}
+.admin .desk-numbers button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto auto;
+  text-align: start;
+  padding: 20px;
+  gap: 0 14px;
+  position: relative;
+  overflow: hidden;
+}
+.desk-numbers i,
+.desk-flow i {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: var(--surface);
+  color: var(--ocean);
+  border-radius: 14px;
+  grid-row: 1/3;
+}
+.admin .desk-numbers i svg {
+  width: 23px;
+  height: 23px;
+}
+.desk-numbers span {
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.87;
+}
+.desk-numbers strong {
+  grid-row: 2;
+  font-size: 29px;
+  line-height: 1.3;
+}
+.desk-numbers button > svg {
+  grid-column: 3;
+  grid-row: 1/3;
+  opacity: 0.6;
+}
+.admin .desk-numbers button:first-child {
+  background: var(--navy);
+  color: var(--white);
+  border-color: var(--navy);
+}
+.admin .desk-numbers button:first-child:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-radial-gradient(
+    ellipse 75% 180% at -15% 130%,
+    transparent 0 7px,
+    var(--ocean) 8px 9px
+  );
+  mask-image: linear-gradient(to right, var(--navy), transparent 52%);
+}
+.desk-numbers button:first-child i {
+  background: var(--ocean);
+  color: var(--white);
+}
+.desk-numbers button:nth-child(2) i {
+  background: var(--mist);
+}
+.desk-numbers button:nth-child(4) i {
+  background: var(--tint);
+}
+.admin .desk-numbers button:hover:not(:disabled) {
+  border-color: var(--steel);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--navy) 8%, transparent);
+}
+.desk-pair {
+  grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr);
+}
+.desk-panel {
+  padding: 18px 22px;
+}
+.desk-title,
+.desk-title > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.desk-title {
+  justify-content: space-between;
+  margin-bottom: 8px;
+  min-height: 38px;
+}
+.desk-title > span,
+.print-empty span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.admin .desk-title h2 {
+  font-size: 17px;
+}
+.admin .desk-title button {
+  font-size: 13px;
+  color: var(--ocean);
+  padding: 4px;
+  gap: 4px;
+}
+.admin .desk-title svg {
+  width: 16px;
+}
+.desk-orders {
+  display: flex;
+  flex-direction: column;
+}
+.print-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  padding: 8px 0 18px;
+}
+.admin .print-empty svg {
+  width: 164px;
+  height: 116px;
+  margin-bottom: 5px;
+}
+.admin .desk-flow button {
+  width: 100%;
+  padding: 7px 4px;
+  min-height: 47px;
+  font-weight: 500;
+}
+.desk-flow i {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.desk-flow b,
+.desk-price {
+  margin-inline-start: auto;
+}
+.desk-flow button > svg,
+.desk-catalog button > svg {
+  color: var(--steel);
+}
+.desk-catalog {
+  grid-template-columns: 1fr 1fr;
+  gap: 0 36px;
+}
+.admin .desk-catalog button {
+  padding: 12px 4px;
+  text-align: right;
+  white-space: normal;
+  justify-content: start;
+  font-size: 14px;
+  border-top: 1px solid var(--surface);
+  border-radius: 0;
+}
+.admin .desk-catalog small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.desk-cover {
+  width: 62px;
+  flex-shrink: 0;
+}
+.desk-cover .art {
+  aspect-ratio: 1.32;
+  background: var(--tint);
+  border-radius: 9px;
+}
+.desk-price {
+  white-space: nowrap;
+  font-size: 13px;
+}
+.admin .desk-orders details summary {
+  grid-template-columns: 1fr 1fr 1fr auto auto;
+  font-size: 13px;
+  padding: 14px 0;
+}
+@media (max-width: 1130px) {
+  .desk-numbers {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .desk-catalog,
+  .desk-pair {
+    grid-template-columns: 1fr;
+  }
+  .admin .desk-flow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 24px;
+  }
+}
+@media (max-width: 820px) {
+  .admin-app main {
+    padding: 18px 16px;
+  }
+  .admin-app aside {
+    display: none;
+  }
+  .admin.drawer-open aside {
+    display: flex;
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(300px, 85vw);
+    height: 100dvh;
+    z-index: 101;
+    gap: 8px;
+  }
+  .admin.drawer-open .drawer-mask {
+    position: fixed;
+    inset: 0;
+    display: block;
+    background: var(--shadow-deep);
+    z-index: 100;
+    border-radius: 0;
+  }
+  .admin aside .drawer-close {
+    display: flex;
+    position: absolute;
+    left: 16px;
+    top: 24px;
+  }
+  .admin .drawer-trigger {
+    display: flex;
+    border: 1px solid var(--line);
+    background: var(--white);
+    width: 38px;
+  }
+  .admin-app aside nav,
+  .admin-app aside .aside-bottom {
+    display: grid;
+    gap: 4px;
+  }
+  .admin-app aside nav button {
+    flex-direction: row;
+    padding: 12px;
+  }
+  .admin-app aside .aside-bottom {
+    margin-top: auto;
+  }
+  .admin-app aside .account div {
+    display: block;
+  }
+  .admin .desk-heading h1 {
+    font-size: 19px;
+  }
+  .desk-heading span {
+    font-size: 11px;
+  }
+  .admin-app .admin-head {
+    gap: 7px;
+    margin-bottom: 18px;
+  }
+  .admin .admin-head .primary,
+  .admin .desk-refresh {
+    font-size: 12px;
+    gap: 4px;
+    padding: 6px 9px;
+    height: 38px;
+  }
+  .desk-panel {
+    padding: 12px 15px;
+  }
+  .workdesk,
+  .desk-pair {
+    gap: 14px;
+  }
+  .desk-numbers {
+    gap: 10px;
+  }
+  .admin .desk-numbers button {
+    padding: 13px 10px;
+    gap: 3px 8px;
+    border-radius: 13px;
+  }
+  .desk-numbers strong {
+    font-size: 23px;
+  }
+  .desk-numbers span {
+    font-size: 12px;
+  }
+  .desk-numbers i {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .admin .desk-numbers i svg {
+    width: 18px;
+    height: 18px;
+  }
+  .admin .desk-numbers button > svg {
+    display: none;
+  }
+  .admin .desk-orders details summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin .desk-title h2 {
+    font-size: 15px;
+  }
+  .admin .desk-flow {
+    grid-template-columns: 1fr;
+  }
+  .admin .print-empty svg {
+    height: 86px;
+    width: 130px;
+  }
+}
+@media (max-width: 490px) {
+  .admin .admin-head .primary {
+    font-size: 0;
+    width: 38px;
+    gap: 0;
+  }
+  .admin .desk-refresh {
+    width: 38px;
+  }
+  .desk-cover {
+    width: 45px;
+  }
+  .desk-price {
+    font-size: 12px;
+  }
+  .admin .desk-catalog button {
+    font-size: 13px;
+    gap: 7px;
+  }
+}

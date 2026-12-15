@@ -7,7 +7,8 @@
     "build": "next build --webpack",
     "start": "next start",
     "seed": "tsx scripts/seed.ts",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "migrate:users": "tsx scripts/migrate-users.ts"
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "^5.2.0",
@@ -15,6 +16,7 @@
     "lucide-react": "^0.577.0",
     "mongoose": "8.24.8",
     "next": "16.4.6",
+    "pdf-lib": "1.17.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "sharp": "0.35.5"

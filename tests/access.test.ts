@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { authorize, owner, parsePermissions } from "../lib/access";
 import { Problem } from "../lib/shop";
-import { encodePassword, matches } from "../lib/staff";
+import { encodePassword, matches } from "../lib/password";
 import type { Viewer } from "../lib/admin-types";
 
 const reader: Viewer = {
@@ -26,6 +26,8 @@ const operations = [
   "order",
   "saveUser",
   "deleteUser",
+  "saveRole",
+  "deleteRole",
 ];
 const denied = (actor: Viewer, action: string) =>
   assert.throws(
@@ -75,4 +77,53 @@ test("staff passwords are individually salted and validated", async () => {
   assert.ok(await matches(sample, a));
   assert.ok(!(await matches("other", a)));
   await assert.rejects(encodePassword("short"), Problem);
+});
+
+import { User, Role } from "../models/user";
+test("one user schema supports customers, personal permissions and arbitrary shared roles", async () => {
+  const account = new User({
+    name: "test",
+    phone: "09000000001",
+    passwordHash: "hashed",
+  });
+  assert.equal(account.role, "user");
+  await account.validate();
+  for (let n = 0; n < 10; n++) {
+    const role = new Role({
+      key: "custom-" + n,
+      name: "team " + n,
+      permissions: reader.permissions,
+    });
+    await role.validate();
+    account.role = role.key;
+    await account.validate();
+  }
+  account.role = "admin";
+  await assert.rejects(account.validate());
+  account.permissions = reader.permissions;
+  await account.validate();
+  account.role = "superadmin";
+  await account.validate();
+  account.passwordHash = undefined;
+  await assert.rejects(account.validate());
+});
+test("shared role administration is reserved for the owner", () => {
+  for (const action of ["saveRole", "deleteRole"])
+    denied({ ...reader, permissions: owner.permissions }, action);
+});
+
+import { panelSections } from "../lib/admin-types";
+test("dashboard navigation follows grants and prioritizes editable work when dashboard is hidden", () => {
+  const actor = structuredClone(reader);
+  actor.permissions = {
+    dashboard: "none",
+    products: "read",
+    categories: "none",
+    prices: "none",
+    orders: "write",
+  };
+  assert.deepEqual(panelSections(actor), ["orders", "products"]);
+  actor.permissions.dashboard = "read";
+  assert.deepEqual(panelSections(actor), ["dashboard", "orders", "products"]);
+  assert.ok(panelSections(owner).includes("users"));
 });
