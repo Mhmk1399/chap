@@ -12,6 +12,9 @@ export const owner: Viewer = {
     products: "write",
     prices: "write",
     orders: "write",
+    payments: "write",
+    shipments: "write",
+    shipping: "write",
   },
 };
 
@@ -19,7 +22,12 @@ export function parsePermissions(input: unknown): Permissions {
   const invalid = () => new Problem("سطح دسترسی معتبر نیست.");
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw invalid();
-  const values = input as Record<string, unknown>;
+  const values: Record<string, unknown> = {
+    payments: "none",
+    shipments: "none",
+    shipping: "none",
+    ...input,
+  };
   if (Object.keys(values).length !== Object.keys(areas).length) throw invalid();
   return Object.fromEntries(
     Object.keys(areas).map((key) => {
@@ -59,6 +67,12 @@ export function authorize(me: Viewer, action: unknown) {
       return writable(me, "products");
     case "savePrices":
       return writable(me, "prices");
+    case "verifyPayment":
+      return writable(me, "payments");
+    case "saveShipping":
+      return writable(me, "shipping");
+    case "shipment":
+      return writable(me, "shipments");
     case "order":
       return writable(me, "orders");
     default:

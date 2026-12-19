@@ -1,3 +1,15 @@
+import {
+  listPayments,
+  listShipments,
+  checkPayment,
+  updateShipment,
+} from "./admin-commerce";
+import { forCalculation, forStorage, runNumber } from "./product-runs";
+import { quantityField } from "./print-quantity";
+import { shippingConfig, saveShipping } from "./checkout";
+import { Order } from "@/models/order";
+import { orderHistory, changeOrder } from "./orders";
+import { Categories } from "@/models/category";
 import { compilePricing, validatePricing } from "./pricing";
 import type { OptionField, Variant } from "./types";
 import { parseImages, saveWithImages, discardImages } from "./media";
@@ -14,7 +26,7 @@ import { manageUser, manageRole } from "./users";
 import type { Viewer } from "./admin-types";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
-import { Categories, Products, Purchases } from "@/models/shop";
+import { Products } from "@/models/product";
 import { statuses, type AdminProduct } from "./admin-types";
 import { Problem } from "./shop";
 
@@ -98,6 +110,20 @@ export function parseProduct(
     throw new Problem(
       error instanceof Error ? error.message : "ویژگی نامعتبر است.",
     );
+  }
+  const run = definitions && quantityField(definitions);
+  if (run) {
+    const numbers = run.values.map(runNumber);
+    if (quantityField(definitions!.filter((f) => f !== run)))
+      throw new Problem("تیراژ را فقط در بخش تیراژ محصول تعریف کنید.");
+    if (
+      (numbers.includes(0) || new Set(numbers).size !== numbers.length) &&
+      !isDeepStrictEqual(
+        quantityField(previous ? fieldsFor(previous) : [])?.values,
+        run.values,
+      )
+    )
+      throw new Problem("تیراژها باید عدد صحیح مثبت و غیرتکراری باشند.");
   }
   const allowed = definitions?.map((f) => new Set(f.values));
   const observed = definitions?.map(() => new Set<string>());
@@ -193,26 +219,28 @@ export async function overview(me: Viewer) {
   const seeProducts = p.products !== "none",
     seePrices = p.prices !== "none",
     seeCategories = p.categories !== "none";
-  const [categories, products, orders, users, counts] = await Promise.all([
+  const [
+    categories,
+    products,
+    orders,
+    users,
+    counts,
+    payments,
+    shipments,
+    shipping,
+  ] = await Promise.all([
     seeCategories || seeProducts
       ? Categories.find({}, "-_id id title").sort({ title: 1 }).lean()
       : [],
     seeProducts || seePrices
       ? Products.find(
           {},
-          "-_id slug title description category images pricing fields variants active revision",
+          "-_id slug title description category images pricing printRuns fields variants active revision",
         )
           .sort({ _id: 1 })
           .lean()
       : [],
-    p.orders !== "none"
-      ? Purchases.find(
-          { status: { $in: Object.keys(statuses) } },
-          "-_id number submittedAt address customer status items total paidRef tracking review revision",
-        )
-          .sort({ submittedAt: -1 })
-          .lean()
-      : [],
+    p.orders !== "none" ? orderHistory() : [],
     me.owner
       ? User.find(
           { role: { $ne: "superadmin" } },
@@ -226,9 +254,15 @@ export async function overview(me: Viewer) {
           { $group: { _id: "$category", count: { $sum: 1 } } },
         ])
       : [],
+    p.payments !== "none" ? listPayments() : [],
+    p.shipments !== "none" ? listShipments() : [],
+    p.shipping !== "none" ? shippingConfig() : undefined,
   ]);
   return {
     me,
+    payments,
+    shipments,
+    shipping,
     categories,
     userCount: me.owner
       ? users.length + (await User.countDocuments({ role: "superadmin" }))
@@ -239,9 +273,13 @@ export async function overview(me: Viewer) {
           .sort({ name: 1 })
           .lean()
       : [],
-    orders,
+    orders: orders.map((o) => ({
+      ...o,
+      paidRef: p.payments === "none" ? undefined : o.paidRef,
+      tracking: p.shipments === "none" ? undefined : o.tracking,
+    })),
     categoryCounts: Object.fromEntries(counts.map((c) => [c._id, c.count])),
-    products: products.map((product) => ({
+    products: products.map(forStorage).map((product) => ({
       ...product,
       ...(!seeProducts
         ? { category: "", description: "", active: false, images: [] }
@@ -266,7 +304,8 @@ async function change(data: Input, me: Viewer) {
     case "savePrices": {
       const slug = text(data.slug),
         revision = version(data.revision);
-      const current = await Products.findOne({ slug, revision }).lean();
+      const stored = await Products.findOne({ slug, revision }).lean();
+      const current = stored && forCalculation(stored);
       if (!current) throw conflict();
       const formula =
         data.pricing === undefined ? current.pricing : data.pricing;
@@ -291,11 +330,20 @@ async function change(data: Input, me: Viewer) {
         };
       });
       const pricing = priceRows(formula, fieldsFor(current), variants);
+      const saved = forStorage({ ...current, variants });
       if (
         !(
           await Products.updateOne(
             { _id: current._id, revision },
-            { $set: { variants, pricing }, $inc: { revision: 1 } },
+            {
+              $set: {
+                variants: saved.variants,
+                fields: saved.fields,
+                printRuns: saved.printRuns,
+                pricing,
+              },
+              $inc: { revision: 1 },
+            },
             { runValidators: true },
           )
         ).matchedCount
@@ -327,7 +375,37 @@ async function change(data: Input, me: Viewer) {
     }
     case "saveProduct": {
       const raw = record(data.product);
-      const existing = await Products.findOne({ slug: text(raw.slug) }).lean();
+      if (raw.printRuns != null) {
+        const run = record(raw.printRuns);
+        if (
+          !Array.isArray(raw.variants) ||
+          !Array.isArray(raw.fields) ||
+          !Array.isArray(run.values) ||
+          typeof run.name !== "string" ||
+          !quantityField([
+            { name: run.name, values: [], display: "select", hint: "" },
+          ]) ||
+          !Number.isInteger(run.position)
+        )
+          throw new Problem("اطلاعات تیراژ نامعتبر است.");
+        const fields = [...raw.fields];
+        fields.splice(Number(run.position), 0, {
+          name: run.name,
+          values: run.values,
+          display: "select",
+          hint: run.hint ?? "",
+        });
+        raw.fields = fields;
+        raw.variants = raw.variants.map((item) => {
+          const { runValue, ...v } = record(item);
+          return {
+            ...v,
+            options: { ...record(v.options), [String(run.name)]: runValue },
+          };
+        });
+      }
+      const stored = await Products.findOne({ slug: text(raw.slug) }).lean();
+      const existing = stored && forCalculation(forStorage(stored));
       const creating = raw.revision === undefined;
       if (creating && existing)
         throw new Problem("نشانی محصول تکراری است.", 409);
@@ -363,7 +441,7 @@ async function change(data: Input, me: Viewer) {
       }
       if (existing?.fields && raw.fields === undefined)
         raw.fields = existing.fields;
-      const product = parseProduct(raw, existing ?? undefined);
+      const product = forStorage(parseProduct(raw, existing ?? undefined));
       if (!(await Categories.exists({ id: product.category })))
         throw new Problem("یک دسته معتبر انتخاب کنید.");
       await saveWithImages(
@@ -395,7 +473,34 @@ async function change(data: Input, me: Viewer) {
       await discardImages(removed.images ?? []);
       break;
     }
+    case "verifyPayment":
+      return checkPayment(text(data.id));
+    case "saveShipping":
+      return saveShipping(version(data.revision), data.methods);
+    case "shipment":
+      return updateShipment(
+        text(data.number),
+        version(data.revision),
+        data.status,
+        data.tracking,
+      );
     case "order": {
+      if (me.permissions.shipments !== "write") {
+        const current = await Order.findOne(
+          { number: text(data.number), revision: version(data.revision) },
+          "status shipment",
+        ).lean();
+        if (!current) throw conflict();
+        if (
+          data.tracking !== undefined ||
+          (current.status !== data.status &&
+            (current.shipment ||
+              ["shipped", "delivered"].includes(current.status) ||
+              data.status === "shipped" ||
+              data.status === "delivered"))
+        )
+          forbidden();
+      }
       const status = text(data.status);
       const updates: Record<string, string> = { status };
       for (const field of ["tracking", "review"]) {
@@ -410,16 +515,16 @@ async function change(data: Input, me: Viewer) {
       }
       if (!Object.hasOwn(statuses, status))
         throw new Problem("وضعیت سفارش نامعتبر است.");
-      const result = await Purchases.updateOne(
-        {
-          number: text(data.number),
-          status: { $ne: "cart" },
-          revision: version(data.revision),
-        },
-        { $set: updates, $inc: { revision: 1 } },
-        { runValidators: true },
-      );
-      if (!result.matchedCount) throw conflict();
+      if (
+        !(await changeOrder(
+          text(data.number),
+          version(data.revision),
+          status as keyof typeof statuses,
+          updates.review,
+          updates.tracking,
+        ))
+      )
+        throw conflict();
       break;
     }
     default:

@@ -5,6 +5,7 @@ export type OptionField = {
   hint: string;
 };
 export type Variant = {
+  runValue?: string;
   active?: boolean;
   sku: string;
   options: Record<string, string>;
@@ -12,6 +13,13 @@ export type Variant = {
   days: number;
 };
 export type Product = {
+  runPrices?: { value: string; base: number }[];
+  printRuns?: {
+    name: string;
+    values: string[];
+    position: number;
+    hint?: string;
+  } | null;
   pricing?: Pricing | null;
   images?: string[]; // Ordered media IDs. The first is the cover.
   slug: string;
@@ -24,9 +32,6 @@ export type Product = {
 export type CartItem = Pick<Product, "slug" | "title"> &
   Variant & { files?: PrintFile[] };
 export type Cart = {
-  paidRef?: string;
-  tracking?: string;
-  review?: string;
   revision?: number;
   items: CartItem[];
   total: number;
@@ -38,7 +43,13 @@ export type PriceRule = {
   kind: "fixed" | "percent" | "multiplier";
   amount: number;
 };
-export type Pricing = { base: number; rules: PriceRule[] };
+export type RunPrice = { value: string; base: number; rules: PriceRule[] };
+export type Pricing = {
+  base: number;
+  rules: PriceRule[];
+  runField?: string;
+  runs?: RunPrice[];
+};
 export type Address = {
   title: string;
   city: string;
@@ -53,7 +64,48 @@ export type PrintFile = {
   side: "front" | "back";
 };
 export type Account = { name: string; phone: string; addresses: Address[] };
-export type CustomerOrder = Cart & {
+export type ShippingConfig = { revision: number; methods: ShippingMethod[] };
+export type ShippingMethod = Delivery & {
+  id: string;
+  title: string;
+  days: number | null;
+  active: boolean;
+};
+export type Delivery = {
+  id?: string;
+  title?: string;
+  days?: number | null;
+  method: "post" | "courier" | "pickup";
+  fee: number | null;
+};
+export type Billing = {
+  kind: "individual" | "company";
+  official: boolean;
+  name: string;
+  nationalId?: string;
+  economicCode?: string;
+  registration?: string;
+  postalCode?: string;
+  address?: string;
+};
+export type CustomerOrder = {
+  billing?: Billing;
+  invoiceIssuedAt?: string;
+  delivery?: Delivery;
+  payments?: {
+    amount: number;
+    status: "paid" | "pending" | "expired";
+    requestedAt: string;
+    paidAt?: string;
+    paidRef?: string;
+  }[];
+  shippedAt?: string;
+  deliveredAt?: string;
+  items: CartItem[];
+  total: number;
+  paidRef?: string;
+  tracking?: string;
+  review?: string;
   number: string;
   submittedAt: string;
   status: keyof typeof import("./admin-types").statuses;

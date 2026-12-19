@@ -2,11 +2,10 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowUpLeft } from "lucide-react";
+import { ArrowUpLeft } from "lucide-react";
 import { money, Status, useShop } from "@/components/store";
 import { Cover } from "@/components/gallery";
-import { Art } from "@/components/art";
-
+import { HeroPoster } from "@/components/hero-poster";
 function Catalog() {
   const { products, pending, error } = useShop();
   const q = useSearchParams().get("q") || "";
@@ -69,23 +68,7 @@ function Catalog() {
 export default function Home() {
   return (
     <>
-      <section className="splash">
-        <div className="heroText">
-          <h1>
-            چاپ آنلاین،
-            <br />
-            <em>به رنگ شما</em>
-          </h1>
-          <p>
-            از کارت ویزیت تا بسته‌بندی، مشخصات چاپ را انتخاب کنید و همان لحظه
-            قیمت بگیرید.
-          </p>
-          <Link className="action" href="#catalog">
-            انتخاب محصول <ArrowLeft size={20} />
-          </Link>
-        </div>
-        <Art hero slug="hero" />
-      </section>
+      <HeroPoster />
       <Suspense fallback={<Status error="" />}>
         <Catalog />
       </Suspense>

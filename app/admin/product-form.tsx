@@ -1,4 +1,7 @@
 "use client";
+import { quantityField } from "@/lib/print-quantity";
+import { forCalculation, forStorage } from "@/lib/product-runs";
+import { PrintRuns } from "./print-runs";
 import { OptionList } from "./option-list";
 import { ProductImages } from "./product-images";
 import { PriceEditor, quote, usePricing } from "./price-editor";
@@ -44,17 +47,11 @@ const fieldDraft = (f: OptionField): Field => ({
 const example: OptionField[] = [
   {
     name: "روکش",
-    values: ["مات", "براق"],
+    values: ["بدون روکش", "مات", "براق"],
     display: "buttons",
     hint: "نوع روکش کارت را انتخاب کنید.",
   },
   { name: "برش", values: ["ساده", "دورگرد"], display: "buttons", hint: "" },
-  {
-    name: "تیراژ",
-    values: ["۵۰۰ عدد", "۱۰۰۰ عدد", "۲۰۰۰ عدد"],
-    display: "select",
-    hint: "",
-  },
 ];
 const shape = (fields: OptionField[]) =>
   JSON.stringify(fields.map((f) => [f.name.trim(), f.values]));
@@ -72,17 +69,44 @@ const sig = (row: Variant) => signature(row.options);
 export function ProductForm({
   mode,
   showPrice,
-  initial,
+  initial: stored,
   categories,
   onBack,
   addCategory,
   onSave,
 }: Props) {
+  const initial = forCalculation(stored);
   const [images, setImages] = useState(initial.images ?? []);
   const [uploading, setUploading] = useState(false);
-  const [fields, setFields] = useState<Field[]>(() =>
-    fieldsFor(initial).map(fieldDraft),
+  const savedFields = fieldsFor(initial);
+  const legacyRun = quantityField(savedFields);
+  const [runs, setRuns] = useState<string[]>(() => legacyRun?.values ?? []);
+  const [options, setFields] = useState<Field[]>(() =>
+    savedFields.filter((f) => f !== legacyRun).map(fieldDraft),
   );
+  const quantity: Field | undefined = runs.length
+    ? {
+        name: legacyRun?.name ?? "تیراژ",
+        values: runs,
+        display: "select",
+        hint: legacyRun?.hint ?? "",
+        key: -1,
+      }
+    : undefined;
+  const combine = (list: Field[]) => {
+    if (!quantity) return list;
+    const dimensions = [...list];
+    dimensions.splice(
+      legacyRun ? savedFields.indexOf(legacyRun) : list.length,
+      0,
+      quantity,
+    );
+    return dimensions;
+  };
+  const fields = combine(options);
+  const reserved = quantityField(options);
+  const [pendingRun, setPendingRun] = useState(false);
+
   const lastName = useRef<HTMLInputElement>(null);
   const focusNewField = useRef(false);
   useLayoutEffect(() => {
@@ -97,7 +121,7 @@ export function ProductForm({
         ? "instant"
         : "smooth",
     });
-  }, [fields.length]);
+  }, [options.length]);
   const [source, setSource] = useState(() => shape(fields));
   const [rows, setRows] = useState<Rate[]>(() =>
     (initial.variants.length ? initial.variants : generateVariants([], [])).map(
@@ -113,17 +137,20 @@ export function ProductForm({
   const [buildError, setBuildError] = useState("");
   const [batch, setBatch] = useState(0);
   const creating = initial.revision === undefined;
+
   const count = combinationCount(fields);
   const settings = usePricing(initial.pricing, creating);
   const formula = mode === "all" && settings.formula;
   const changed = shape(fields) !== source;
   const dirty = changed && !formula;
-  const savedFields = fieldsFor(initial);
+
   let autoError = "";
   let displayRows = rows;
   let cleanFields: OptionField[] = [];
   if (formula) {
     try {
+      if (reserved)
+        throw new Error("تیراژ را در بخش تیراژ و قیمت پایه وارد کنید.");
       cleanFields = validateFields(plain(fields));
       const cached = new Map(rows.map((r) => [signature(r.options), r]));
       if (!changed) {
@@ -188,30 +215,30 @@ export function ProductForm({
     setError("");
   }
   function addField() {
-    if (fields.length >= MAX_FIELDS) return;
+    if (options.length >= MAX_FIELDS) return;
     focusNewField.current = true;
     update([
-      ...fields,
+      ...options,
       fieldDraft({ name: "", values: [], display: "buttons", hint: "" }),
     ]);
   }
   function modify(i: number, patch: Partial<Field>) {
-    update(fields.map((f, j) => (i === j ? { ...f, ...patch } : f)));
+    update(options.map((f, j) => (i === j ? { ...f, ...patch } : f)));
   }
   function changeOptions(
     index: number,
     values: string[],
     rename?: { from: string; to: string },
   ) {
-    const field = fields[index].name.trim();
-    const next = fields.map((f, i) => (i === index ? { ...f, values } : f));
+    const field = options[index].name.trim();
+    const next = options.map((f, i) => (i === index ? { ...f, values } : f));
     if (
       rename &&
       field &&
-      fields.filter((f) => f.name.trim() === field).length === 1
+      options.filter((f) => f.name.trim() === field).length === 1
     ) {
       const { from, to } = rename;
-      settings.renameValue(field, from, to);
+      settings.renameValue(field, from, to, false);
       const keys = new Map<string, string>();
       const retained = rows
         .filter((row) => row.options[field] !== to)
@@ -225,12 +252,12 @@ export function ProductForm({
       setSavedShape((prev) =>
         Array.from(new Set(prev.map((k) => keys.get(k) ?? k))),
       );
-      if (!changed) setSource(shape(next));
+      if (!changed) setSource(shape(combine(next)));
     }
     update(next);
   }
   function move(i: number, j: number) {
-    const next = fields.slice();
+    const next = options.slice();
     [next[i], next[j]] = [next[j], next[i]];
     update(next);
   }
@@ -291,8 +318,18 @@ export function ProductForm({
           active: data.has("active"),
           description: read("description"),
         };
-        if (mode === "metadata") return onSave(product);
+        if (mode === "metadata")
+          return onSave({
+            ...product,
+            variants: stored.variants,
+            fields: stored.fields,
+            printRuns: stored.printRuns,
+          });
         try {
+          if (reserved)
+            return setError("تیراژ را در بخش تیراژ و قیمت پایه وارد کنید.");
+          if (pendingRun)
+            return setError("ابتدا تیراژ در حال ویرایش را ثبت یا لغو کنید.");
           const clean = validateFields(plain(fields));
           if (dirty)
             return setError(
@@ -319,13 +356,15 @@ export function ProductForm({
           if (product.active && !variants.some((v) => v.active))
             return setError("برای نمایش محصول، دست‌کم یک ترکیب را فعال کنید.");
           setError("");
-          await onSave({
-            ...product,
-            slug: read("slug"),
-            fields: clean,
-            pricing: preview.pricing,
-            variants,
-          });
+          await onSave(
+            forStorage({
+              ...product,
+              slug: read("slug"),
+              fields: clean,
+              pricing: preview.pricing,
+              variants,
+            }),
+          );
         } catch (e) {
           setError(labelError(e));
         }
@@ -415,17 +454,37 @@ export function ProductForm({
         </div>
       ) : (
         <>
+          <PrintRuns
+            pending={setPendingRun}
+            values={runs}
+            settings={settings}
+            enable={() => {
+              settings.setTiered(true);
+              if (!formula) switchMode(true);
+            }}
+            change={(next, from, to) => {
+              if (from && to && quantity && from !== to)
+                settings.renameValue(quantity.name, from, to, true);
+              setRuns(next);
+              setError("");
+              setBuildError("");
+            }}
+          />
           <div className="panel">
             <div className="bar">
               <h2>
-                <i>۲</i>ویژگی‌ها و گزینه‌ها
+                <i>۳</i>ویژگی‌ها و گزینه‌ها
               </h2>
               <div className="actions">
-                {!fields.length && (
+                {!options.length && (
                   <button
                     type="button"
                     className="plain"
-                    onClick={() => update(example.map(fieldDraft))}
+                    onClick={() => {
+                      update(example.map(fieldDraft));
+                      if (!runs.length)
+                        setRuns(["۵۰۰ عدد", "۱۰۰۰ عدد", "۲۰۰۰ عدد"]);
+                    }}
                   >
                     نمونه کارت ویزیت
                   </button>
@@ -433,7 +492,7 @@ export function ProductForm({
                 <button
                   type="button"
                   className="primary"
-                  disabled={fields.length >= MAX_FIELDS}
+                  disabled={options.length >= MAX_FIELDS}
                   onClick={addField}
                 >
                   <Plus />
@@ -441,10 +500,9 @@ export function ProductForm({
                 </button>
               </div>
             </div>
-            {!fields.length ? (
+            {!options.length ? (
               <p className="simple-note">
-                محصول ساده یک قیمت دارد. برای فروش در چند حالت، ویژگی‌هایی مثل
-                جنس، ابعاد یا تیراژ اضافه کنید.
+                ویژگی‌های اختیاری مثل جنس، ابعاد یا روکش را اینجا اضافه کنید.
               </p>
             ) : (
               <p>
@@ -452,7 +510,7 @@ export function ProductForm({
                 دهید.
               </p>
             )}
-            {fields.map((f, i) => (
+            {options.map((f, i) => (
               <div className="definition" key={f.key}>
                 <div className="field-actions">
                   <b>ویژگی {fa(i + 1)}</b>
@@ -469,7 +527,7 @@ export function ProductForm({
                     type="button"
                     title="انتقال به پایین"
                     aria-label={"پایین بردن ویژگی " + (i + 1)}
-                    disabled={i === fields.length - 1}
+                    disabled={i === options.length - 1}
                     onClick={() => move(i, i + 1)}
                   >
                     <ChevronDown />
@@ -477,7 +535,9 @@ export function ProductForm({
                   <button
                     type="button"
                     aria-label={"حذف ویژگی " + (f.name || i + 1)}
-                    onClick={() => update(fields.filter((_, idx) => idx !== i))}
+                    onClick={() =>
+                      update(options.filter((_, idx) => idx !== i))
+                    }
                   >
                     <Trash2 />
                   </button>
@@ -486,7 +546,7 @@ export function ProductForm({
                   <label>
                     نام ویژگی
                     <input
-                      ref={i === fields.length - 1 ? lastName : undefined}
+                      ref={i === options.length - 1 ? lastName : undefined}
                       aria-label={"نام ویژگی " + (i + 1)}
                       value={f.name}
                       placeholder="مثلاً جنس"
@@ -520,6 +580,7 @@ export function ProductForm({
                   </label>
                 </div>
                 <OptionList
+                  shared={!!quantity && settings.tiered}
                   settings={settings}
                   field={f.name.trim()}
                   enable={() => switchMode(true)}
@@ -529,28 +590,28 @@ export function ProductForm({
                 />
               </div>
             ))}
-            {fields.length > 0 && (
+            {options.length > 0 && (
               <div className="field-more">
-                {fields.length < MAX_FIELDS && (
+                {options.length < MAX_FIELDS && (
                   <button type="button" className="plain" onClick={addField}>
                     <Plus />
                     افزودن ویژگی بعدی
                   </button>
                 )}
                 <span role="status">
-                  {fields.length === MAX_FIELDS
+                  {options.length === MAX_FIELDS
                     ? "به سقف ویژگی‌ها رسیدید. "
                     : ""}
-                  {fa(fields.length)} از {fa(MAX_FIELDS)} ویژگی
+                  {fa(options.length)} از {fa(MAX_FIELDS)} ویژگی
                 </span>
               </div>
             )}
-            {fields.length > 0 && (
+            {options.length > 0 && (
               <div className="field-preview">
                 <strong>
                   <Eye /> پیش‌نمایش گزینه‌ها
                 </strong>
-                {fields.map((f, i) => (
+                {options.map((f, i) => (
                   <div key={i}>
                     <b>{f.name || "ویژگی " + fa(i + 1)}</b>
                     <small>{f.hint}</small>
@@ -599,6 +660,7 @@ export function ProductForm({
             )}
           </div>
           <PriceEditor
+            slug={initial.slug}
             settings={settings}
             fields={cleanFields}
             result={preview}

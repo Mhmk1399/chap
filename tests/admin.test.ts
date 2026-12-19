@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseProduct } from "../lib/admin";
 import { catalog } from "../lib/catalog";
 import { Problem } from "../lib/shop";
-import { Purchases } from "../models/shop";
+import { Order } from "../models/order";
 import { statuses } from "../lib/admin-types";
 
 const sample = { ...catalog[0], active: true, revision: 0 };
@@ -42,10 +42,25 @@ test("duplicate configurations, missing fields and invalid tariffs are rejected"
   }
 });
 test("only declared order statuses validate", () => {
+  const sample = {
+    owner: "test",
+    customer: { name: "test", phone: "09000000000" },
+    number: "CH-TEST",
+    submittedAt: new Date(),
+    items: [
+      {
+        title: "test",
+        slug: "demo",
+        sku: "a",
+        options: {},
+        price: 100,
+        days: 1,
+      },
+    ],
+    total: 100,
+  };
   for (const status of Object.keys(statuses))
-    assert.equal(
-      new Purchases({ owner: "test", status }).validateSync(),
-      undefined,
-    );
-  assert.ok(new Purchases({ owner: "test", status: "unknown" }).validateSync());
+    assert.equal(new Order({ ...sample, status }).validateSync(), undefined);
+  assert.ok(new Order({ ...sample, status: "cart" }).validateSync());
+  assert.ok(new Order({ ...sample, status: "unknown" }).validateSync());
 });

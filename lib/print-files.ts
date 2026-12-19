@@ -7,7 +7,8 @@ import { writable } from "./access";
 import { Problem } from "./http";
 import { connect } from "./db";
 import { Artworks } from "@/models/artwork";
-import { Purchases } from "@/models/shop";
+import { Cart, editable } from "@/models/cart";
+import { Order } from "@/models/order";
 import type { PrintFile } from "./types";
 
 export async function readArtwork(request: Request) {
@@ -91,9 +92,9 @@ export async function attachment(request: Request) {
     side = params.get("side");
   if (!sku || (side !== "front" && side !== "back"))
     throw new Problem("کالا یا وجه چاپ معتبر نیست.");
-  const draft = await Purchases.findOne({
+  const draft = await Cart.findOne({
     owner: key,
-    status: "cart",
+    ...editable,
     "items.sku": sku,
   }).lean();
   const item = draft?.items.find((i) => i.sku === sku);
@@ -107,11 +108,11 @@ export async function attachment(request: Request) {
     await Artworks.create({ _id: id, owner: key, bytes, mime, name });
     files.push({ specs, id, name, side, size: bytes.length });
   } else if (!old) throw new Problem("پیوست یافت نشد.", 404);
-  const result = await Purchases.updateOne(
+  const result = await Cart.updateOne(
     {
       _id: draft._id,
       owner: key,
-      status: "cart",
+      ...editable,
       revision: draft.revision,
       "items.sku": sku,
     },
@@ -134,15 +135,14 @@ export async function attachment(request: Request) {
 export async function download(id: string, admin: boolean) {
   try {
     await connect();
-    let filter;
-    if (admin) {
-      writable(await requireAdmin(), "orders");
-      filter = { status: { $ne: "cart" } };
-    } else filter = { owner: (await requireCustomer()).key };
-    const purchase = await Purchases.findOne(
-      { ...filter, "items.files.id": id },
-      "owner",
-    ).lean();
+    if (admin) writable(await requireAdmin(), "orders");
+    const filter = {
+      "items.files.id": id,
+      ...(admin ? {} : { owner: (await requireCustomer()).key }),
+    };
+    const purchase =
+      (await Order.findOne(filter, "owner").lean()) ??
+      (!admin && (await Cart.findOne(filter, "owner").lean()));
     if (!purchase) return new Response(null, { status: 404 });
     const file = await Artworks.findOne({ _id: id, owner: purchase.owner });
     if (!file) return new Response(null, { status: 404 });

@@ -1,7 +1,12 @@
 "use client";
+import { BillingInfo, InvoiceLink } from "@/components/billing";
+import { PostTracking } from "@/components/post-tracking";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
+  CreditCard,
+  Truck,
+  RefreshCw,
   Eye,
   EyeOff,
   UserRound,
@@ -16,6 +21,12 @@ import {
 } from "lucide-react";
 import { useShop, api, fa, money, message, Status } from "@/components/store";
 import type { Account, AccountData, Address, CustomerOrder } from "@/lib/types";
+import {
+  deliveryName,
+  deliveryTime,
+  deliveryCost,
+  payable,
+} from "@/lib/delivery";
 import { statuses } from "@/lib/admin-types";
 import { useAccount, FileLink, digits, addressText } from "./shared";
 import s from "./account.module.css";
@@ -40,11 +51,20 @@ export default function AccountPage() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [failure, setFailure] = useState("");
-  const [profile, setProfile] = useState(false);
+  const [tab, setTab] = useState<
+    "orders" | "payments" | "shipments" | "profile"
+  >("orders");
+  const profile = tab === "profile";
   useEffect(() => {
     const back = new URLSearchParams(location.search).get("next") === "cart";
     setCart(back);
-    setProfile(back);
+    setTab(
+      back
+        ? "profile"
+        : new URLSearchParams(location.search).has("payment")
+          ? "payments"
+          : "orders",
+    );
   }, []);
   async function submit(action: string, body: object = {}) {
     if (busy) return;
@@ -110,26 +130,29 @@ export default function AccountPage() {
               پنل مدیریت
             </Link>
           )}
-          <button
-            aria-pressed={!profile}
-            disabled={busy}
-            onClick={() => {
-              setProfile(false);
-              setNote("");
-              setFailure("");
-            }}
-          >
-            <Package />
-            سفارش‌های من <b>{fa(orders.length)}</b>
-          </button>
-          <button
-            aria-pressed={profile}
-            disabled={busy}
-            onClick={() => setProfile(true)}
-          >
-            <MapPin />
-            مشخصات و نشانی‌ها
-          </button>
+          {(
+            [
+              ["orders", "سفارش‌های من", Package],
+              ["payments", "پرداخت‌های من", CreditCard],
+              ["shipments", "ارسال‌های من", Truck],
+              ["profile", "مشخصات و نشانی‌ها", MapPin],
+            ] as const
+          ).map(([key, title, Icon]) => (
+            <button
+              key={key}
+              aria-pressed={tab === key}
+              disabled={busy}
+              onClick={() => {
+                setTab(key);
+                setNote("");
+                setFailure("");
+              }}
+            >
+              <Icon />
+              {title}
+              {key === "orders" && <b>{fa(orders.length)}</b>}
+            </button>
+          ))}
           <button disabled={busy} onClick={() => submit("logout")}>
             <LogOut />
             خروج از حساب
@@ -154,7 +177,26 @@ export default function AccountPage() {
             save={(body) => submit("profile", body)}
           />
         </div>
-        {!profile && <History payment={!!data.payment} orders={orders} />}
+        {tab !== "profile" && (
+          <History
+            key={tab}
+            tab={tab}
+            refresh={async () => {
+              setBusy(true);
+              setFailure("");
+              try {
+                setData(await api<AccountData>("account"));
+              } catch (e) {
+                setFailure(message(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            busy={busy}
+            payment={!!data.payment}
+            orders={orders}
+          />
+        )}
       </section>
     </div>
   );
@@ -478,9 +520,15 @@ function Profile({
 }
 
 function History({
+  tab,
+  refresh,
+  busy,
   orders,
   payment,
 }: {
+  tab: "orders" | "payments" | "shipments";
+  refresh: () => Promise<void>;
+  busy: boolean;
   orders: CustomerOrder[];
   payment: boolean;
 }) {
@@ -495,6 +543,169 @@ function History({
         "نتیجه پرداخت مشخص نیست. برای استعلام دوباره روی دکمه پرداخت بزنید.",
       );
   }, []);
+  const payButton = (o: CustomerOrder) => (
+    <button
+      className="action"
+      disabled={!!paying}
+      onClick={async () => {
+        pay(o.number);
+        warn("");
+        try {
+          const result = await api<{ url: string }>("payment", "POST", {
+            number: o.number,
+          });
+          location.assign(result.url);
+        } catch (e) {
+          warn(message(e));
+          pay("");
+        }
+      }}
+    >
+      {paying === o.number ? "در حال اتصال…" : "پرداخت " + money(o.total)}
+    </button>
+  );
+  const [query, search] = useState("");
+  const [filter, setFilter] = useState("");
+  const labels = {
+    orders: "سفارش‌های من",
+    payments: "پرداخت‌های من",
+    shipments: "ارسال‌های من",
+  };
+  const financial = tab === "payments";
+  const state = (o: CustomerOrder) =>
+    financial
+      ? o.paidRef
+        ? "پرداخت موفق"
+        : o.status === "cancelled"
+          ? "لغو شده"
+          : o.payments?.[0]?.status === "expired"
+            ? "منقضی"
+            : payable(o) || o.payments?.[0]?.status === "pending"
+              ? "در انتظار پرداخت"
+              : "پرداخت ثبت نشده"
+      : statuses[o.status];
+  const visible = orders.filter(
+    (o) =>
+      (!filter || filter === state(o)) &&
+      digits(
+        [
+          o.number,
+          financial ? o.paidRef : o.tracking,
+          ...o.items.map((i) => i.title),
+        ].join(" "),
+      )
+        .toLowerCase()
+        .includes(digits(query).toLowerCase()),
+  );
+  const date = (v: string) =>
+    new Date(v).toLocaleString("fa-IR", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  if (tab !== "orders")
+    return (
+      <>
+        <div className={s.bar}>
+          <h2>{labels[tab]}</h2>
+          <button className={s.reload} disabled={busy} onClick={refresh}>
+            <RefreshCw size={16} />
+            {busy ? "در حال دریافت…" : "به‌روزرسانی"}
+          </button>
+        </div>
+        {financial && warning && <p role="alert">{warning}</p>}
+        {orders.length > 0 && (
+          <div className={s.tools}>
+            <input
+              type="search"
+              aria-label="جستجوی سفارش"
+              placeholder={
+                "شماره سفارش، محصول یا " +
+                (financial ? "شماره مرجع" : "کد رهگیری")
+              }
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <select
+              aria-label="فیلتر وضعیت"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">همه وضعیت‌ها</option>
+              {Array.from(
+                new Set([...orders.map(state), ...(filter ? [filter] : [])]),
+              ).map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        {!visible.length && (
+          <div className={s.empty}>
+            {orders.length
+              ? "موردی پیدا نشد."
+              : "هنوز سفارشی با این حساب ثبت نکرده‌اید."}
+          </div>
+        )}
+        {visible.map((o) => (
+          <article className={s.record} key={o.number}>
+            <div className={s.bar}>
+              <bdi>{o.number}</bdi>
+              <strong>{state(o)}</strong>
+            </div>
+            <div className={s.bar}>
+              <b>{o.items.map((i) => i.title).join("، ")}</b>
+              <span>{date(o.submittedAt)}</span>
+            </div>
+            {financial ? (
+              <>
+                <b>مبلغ سفارش · {money(o.total)}</b>
+                {o.payments?.map((p, i) => (
+                  <div key={i} className={s.attempt}>
+                    <b>
+                      {
+                        {
+                          paid: "موفق",
+                          pending: "در انتظار تأیید",
+                          expired: "منقضی",
+                        }[p.status]
+                      }
+                    </b>{" "}
+                    · {money(p.amount)} · {date(p.paidAt ?? p.requestedAt)}
+                    {p.paidRef && (
+                      <div>
+                        شماره مرجع · <bdi>{p.paidRef}</bdi>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {!o.paidRef && payable(o) && payment && payButton(o)}
+              </>
+            ) : (
+              <>
+                {o.delivery && (
+                  <p>
+                    {deliveryName(o.delivery)} · {deliveryCost(o.delivery)} ·{" "}
+                    {deliveryTime(o.delivery)}
+                  </p>
+                )}
+                {o.address && <p>{addressText(o.address)}</p>}
+                {o.tracking && (
+                  <PostTracking key={o.tracking} code={o.tracking} />
+                )}
+                {o.shippedAt && <p>زمان ارسال · {date(o.shippedAt)}</p>}
+                {o.deliveredAt && <p>زمان تحویل · {date(o.deliveredAt)}</p>}
+                {(!o.delivery || o.delivery.method === "post") &&
+                  !o.tracking &&
+                  o.status !== "cancelled" &&
+                  o.status !== "delivered" && (
+                    <p>هنوز کد رهگیری ثبت نشده است.</p>
+                  )}
+              </>
+            )}
+          </article>
+        ))}
+      </>
+    );
   return (
     <>
       <h2>سفارش‌های من</h2>
@@ -517,48 +728,30 @@ function History({
             <strong>{statuses[o.status]}</strong>
             <ChevronDown size={18} />
           </summary>
-          {(o.review ||
-            o.tracking ||
-            o.paidRef ||
-            (payment && o.status === "confirmed")) && (
+          {o.billing && (
+            <div className={s.item}>
+              <BillingInfo value={o.billing} />
+              {o.billing.official && (
+                <InvoiceLink
+                  number={o.number}
+                  issued={o.invoiceIssuedAt}
+                  cancelled={o.status === "cancelled"}
+                />
+              )}
+            </div>
+          )}
+          {(o.review || o.tracking || o.paidRef || (payment && payable(o))) && (
             <div className={s.item}>
               {o.review && <p>بررسی چاپ · {o.review}</p>}
               {o.tracking && (
-                <p>
-                  کد رهگیری ارسال · <bdi>{o.tracking}</bdi>
-                </p>
+                <PostTracking key={o.tracking} code={o.tracking} />
               )}
               {o.paidRef ? (
                 <b>
                   پرداخت شد · شماره مرجع <bdi>{o.paidRef}</bdi>
                 </b>
               ) : (
-                payment &&
-                o.status === "confirmed" && (
-                  <button
-                    className="action"
-                    disabled={!!paying}
-                    onClick={async () => {
-                      pay(o.number);
-                      warn("");
-                      try {
-                        const result = await api<{ url: string }>(
-                          "payment",
-                          "POST",
-                          { number: o.number },
-                        );
-                        location.assign(result.url);
-                      } catch (e) {
-                        warn(message(e));
-                        pay("");
-                      }
-                    }}
-                  >
-                    {paying === o.number
-                      ? "در حال اتصال…"
-                      : "پرداخت " + money(o.total)}
-                  </button>
-                )
+                payment && payable(o) && payButton(o)
               )}
             </div>
           )}
@@ -574,6 +767,12 @@ function History({
               ))}
             </div>
           ))}
+          {o.delivery && (
+            <p>
+              {deliveryName(o.delivery)} · {deliveryCost(o.delivery)} ·{" "}
+              {deliveryTime(o.delivery)}
+            </p>
+          )}
           {o.address && (
             <p className={s.destination}>
               <MapPin size={18} />

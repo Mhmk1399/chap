@@ -1,13 +1,15 @@
+import { forStorage } from "../lib/product-runs";
+import { Categories } from "../models/category";
 import { loadEnvConfig } from "@next/env";
 import { catalog } from "../lib/catalog";
 import { connect } from "../lib/db";
-import { Categories, Products, Purchases } from "../models/shop";
+import { Products } from "../models/product";
 import mongoose from "mongoose";
 
 async function seed() {
   loadEnvConfig(process.cwd(), true);
   await connect();
-  await Promise.all([Categories.init(), Products.init(), Purchases.init()]);
+  await Promise.all([Categories.init(), Products.init()]);
   for (const product of catalog) {
     // Existing catalog rows use the original category name as their stable id.
     await Categories.updateOne(
@@ -17,7 +19,7 @@ async function seed() {
     );
     await Products.updateOne(
       { slug: product.slug },
-      { $setOnInsert: { ...product, active: true } },
+      { $setOnInsert: { ...forStorage(product), active: true } },
       { upsert: true, runValidators: true, timestamps: false },
     );
   }

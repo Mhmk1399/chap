@@ -1,0 +1,50 @@
+.slider {
+  min-width: 0;
+  position: relative;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 24px;
+  padding: 2px 6px;
+  background: color-mix(in srgb, var(--hero) 86%, transparent);
+  color: var(--hero-text);
+  max-width: 98%;
+}
+.controls button {
+  display: grid;
+  place-items: center;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 20px;
+}
+.controls .dot {
+  width: clamp(15px, 2vw, 24px);
+}
+.dot::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  opacity: 0.5;
+  border-radius: 8px;
+  transition: width 0.2s;
+}
+.dot[aria-current]::before {
+  width: 14px;
+  opacity: 1;
+  background: var(--hero-highlight);
+}
+.controls button:is(:hover, :focus-visible) {
+  outline: 1px solid var(--hero-highlight);
+}

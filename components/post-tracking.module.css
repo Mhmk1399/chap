@@ -1,0 +1,36 @@
+.tracking {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 14px;
+}
+.tracking bdi {
+  user-select: all;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+.tracking button,
+.tracking a {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 38px;
+  color: var(--ocean);
+  font: inherit;
+}
+.tracking button {
+  border: 0;
+  border-radius: 8px;
+  background: var(--tint);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.tracking a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.tracking span:empty {
+  display: none;
+}

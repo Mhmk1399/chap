@@ -11,7 +11,9 @@ export class Problem extends Error {
 export async function endpoint(action: () => Promise<unknown>) {
   try {
     await connect();
-    return Response.json(await action(), {
+    const result = await action();
+    if (result instanceof Response) return result;
+    return Response.json(result, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch (e) {

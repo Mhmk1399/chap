@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import { fa } from "@/components/store";
+import { PriceHint } from "./price-guide";
 import { checkAmount } from "@/lib/pricing";
 import {
   neutral,
@@ -24,6 +25,7 @@ function effect(rule: Adjustment) {
   );
 }
 export function OptionList({
+  shared,
   settings,
   field,
   enable,
@@ -31,6 +33,7 @@ export function OptionList({
   values,
   change,
 }: {
+  shared: boolean;
   field: string;
   settings: Settings;
   enable: () => void;
@@ -125,6 +128,12 @@ export function OptionList({
         <b>گزینه‌ها</b>
         <span role="status">{fa(values.length)} گزینه</span>
       </div>
+      {settings.formula && shared && (
+        <small>
+          این مبلغ برای همه تیراژهاست. در مرحله ۴ می‌توانید برای هر تیراژ مبلغ
+          جدا تعیین کنید.
+        </small>
+      )}
       {!settings.formula && (
         <div className="option-manual">
           قیمت هر ترکیب به‌صورت دستی وارد می‌شود.
@@ -225,10 +234,11 @@ export function OptionList({
         </div>
       </div>
       {settings.formula && (
-        <small>
-          برای کاهش قیمت، مبلغ یا درصد منفی وارد کنید. ضریب ۱ قیمت را تغییر
-          نمی‌دهد.
-        </small>
+        <PriceHint
+          kind={rule.kind}
+          amount={numeric(rule.amount)}
+          base={numeric(settings.base)}
+        />
       )}
       {error && <p role="alert">{error}</p>}
       {values.length > 0 && (

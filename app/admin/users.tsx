@@ -30,6 +30,9 @@ const defaults: Permissions = {
   prices: "none",
   categories: "none",
   orders: "none",
+  payments: "none",
+  shipments: "none",
+  shipping: "none",
 };
 type Save = (payload: object) => Promise<boolean>;
 type Draft = Omit<ManagedUser, "revision"> & { revision?: number };
@@ -164,7 +167,7 @@ export function Users({
               roles.find((r) => r.key === user.role)?.permissions ??
               defaults;
             const summary = keys
-              .filter((k) => grants[k] !== "none")
+              .filter((k) => grants[k] && grants[k] !== "none")
               .map((k) => areas[k] + " (" + levels[grants[k]] + ")")
               .join("، ");
             return (
@@ -245,7 +248,7 @@ function EditUser({
   close: () => void;
   save: Save;
 }) {
-  const [permissions, set] = useState(initial.permissions ?? defaults);
+  const [permissions, set] = useState({ ...defaults, ...initial.permissions });
   const [role, choose] = useState(initial.role);
   const [visible, toggle] = useState(false);
   const editing = initial.revision !== undefined;
@@ -426,7 +429,7 @@ function RoleEditor({
   save: Save;
   close: () => void;
 }) {
-  const [permissions, set] = useState(group.permissions ?? defaults);
+  const [permissions, set] = useState({ ...defaults, ...group.permissions });
   return (
     <form
       onSubmit={async (e) => {

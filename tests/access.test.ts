@@ -13,6 +13,9 @@ const reader: Viewer = {
     dashboard: "read",
     categories: "read",
     orders: "read",
+    payments: "none",
+    shipments: "none",
+    shipping: "none",
     products: "read",
     prices: "read",
   },
@@ -24,6 +27,9 @@ const operations = [
   "saveCategory",
   "deleteCategory",
   "order",
+  "shipment",
+  "saveShipping",
+  "verifyPayment",
   "saveUser",
   "deleteUser",
   "saveRole",
@@ -121,9 +127,31 @@ test("dashboard navigation follows grants and prioritizes editable work when das
     categories: "none",
     prices: "none",
     orders: "write",
+    payments: "none",
+    shipments: "none",
+    shipping: "none",
   };
   assert.deepEqual(panelSections(actor), ["orders", "products"]);
   actor.permissions.dashboard = "read";
   assert.deepEqual(panelSections(actor), ["dashboard", "orders", "products"]);
   assert.ok(panelSections(owner).includes("users"));
+});
+
+test("payment and shipment permissions remain independent for legacy staff", () => {
+  const { payments, shipments, shipping, ...legacy } = reader.permissions;
+  const actor = { ...reader, permissions: parsePermissions(legacy) };
+  assert.equal(actor.permissions.payments, payments);
+  assert.equal(actor.permissions.shipments, shipments);
+  actor.permissions.orders = "write";
+  denied(actor, "shipment");
+  denied(actor, "verifyPayment");
+  actor.permissions.shipments = "write";
+  authorize(actor, "shipment");
+  assert.equal(actor.permissions.shipping, shipping);
+  denied(actor, "saveShipping");
+  actor.permissions.shipping = "write";
+  authorize(actor, "saveShipping");
+  denied(actor, "verifyPayment");
+  actor.permissions.payments = "write";
+  authorize(actor, "verifyPayment");
 });

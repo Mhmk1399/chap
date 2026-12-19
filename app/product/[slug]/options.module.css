@@ -95,3 +95,84 @@
   font-weight: 850;
   font-variant-numeric: tabular-nums;
 }
+.configuration .runPicker .choices {
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  max-height: 340px;
+  overflow: auto;
+  padding: 4px;
+}
+.configuration .runPicker .choices button {
+  display: grid;
+  gap: 3px;
+  text-align: start;
+  padding: 14px;
+  border-radius: 12px;
+}
+.runPicker button .runHeading bdi,
+.runPicker button > bdi {
+  font-size: 17px;
+}
+.runPicker button span {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+  margin-top: 5px;
+}
+.runPicker button strong {
+  color: var(--ocean);
+  font-size: 15px;
+}
+.configuration .runPicker button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+.runPicker button .perUnit {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.runPicker button .runSaving {
+  display: grid;
+  align-content: center;
+  min-height: 42px;
+  line-height: 1.65;
+}
+.runSaving b {
+  font-size: 13px;
+}
+.runSaving[data-saving="true"] b {
+  color: var(--ocean);
+  font-weight: 850;
+}
+.runPicker .choices button:disabled:not([aria-pressed]) {
+  opacity: 0.65;
+  cursor: not-allowed;
+  background: var(--surface);
+}
+.configuration .runPicker .resetRun {
+  margin: 0;
+  padding: 4px;
+  color: var(--ocean);
+  background: transparent;
+  border: none;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-size: inherit;
+}
+.runHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bestValue {
+  background: var(--navy);
+  color: var(--white);
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+}

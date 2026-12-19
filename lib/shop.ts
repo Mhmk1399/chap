@@ -1,11 +1,19 @@
+import { parseBilling } from "./billing";
+import { quantityField } from "./print-quantity";
+import { forCalculation } from "./product-runs";
+import { Cart, editable } from "@/models/cart";
+import { recoverCheckout, submitCart } from "./orders";
+import { Categories } from "@/models/category";
 import { publishedProduct, signature } from "./variants";
 import { randomBytes } from "node:crypto";
 
-import { Categories, Products, Purchases } from "@/models/shop";
+import { Products } from "@/models/product";
 import type { CartItem, Product } from "./types";
 
 import { guestOwner } from "./guest";
-import { getAccount } from "./account";
+import { checkoutOptions, quoteDelivery } from "./checkout";
+import { createHash } from "node:crypto";
+import { getAccount, addresses } from "./account";
 import { Artworks } from "@/models/artwork";
 import { Problem } from "./http";
 export { Problem, input, endpoint } from "./http";
@@ -15,16 +23,24 @@ export async function listings() {
   );
   const products = await Products.find(
     { active: true },
-    "-_id slug title category description images fields variants",
+    "-_id slug title category description images fields printRuns variants pricing.runs.value pricing.runs.base",
   )
     .sort({ _id: 1 })
     .lean();
   return products.flatMap((p) => {
+    const { pricing, ...listing } = forCalculation(p);
     const published = publishedProduct({
-      ...p,
+      ...listing,
       category: labels.get(p.category) ?? p.category,
     });
-    return published ? [published] : [];
+    if (!published) return [];
+    if (pricing?.runs?.length) {
+      const active = new Set(quantityField(published.fields ?? [])?.values);
+      published.runPrices = pricing.runs
+        .filter((r) => active.has(r.value))
+        .map(({ value, base }) => ({ value, base }));
+    }
+    return [published];
   });
 }
 
@@ -51,24 +67,25 @@ export async function cart(action: "read" | "add" | "remove", sku?: unknown) {
     throw new Problem("کد محصول معتبر نیست.");
   const key = (await getAccount())?.key ?? (await guestOwner(action === "add"));
   if (!key) return summarize([]);
-  const filter = { owner: key, status: "cart" };
+  await recoverCheckout(key);
+  const filter = { owner: key, ...editable };
   if (action === "add") {
     const {
       items: [item],
     } = priceCart(await listings(), [sku as string]);
-    await Purchases.updateOne(
+    await Cart.updateOne(
       filter,
-      { $setOnInsert: filter },
+      { $setOnInsert: { owner: key } },
       { upsert: true },
     );
-    await Purchases.updateOne(
+    await Cart.updateOne(
       { ...filter, "items.sku": { $ne: sku } },
       { $push: { items: item }, $inc: { revision: 1 } },
       { runValidators: true },
     );
   }
   if (action === "remove") {
-    const before = await Purchases.findOneAndUpdate(filter, {
+    const before = await Cart.findOneAndUpdate(filter, {
       $pull: { items: { sku } },
       $inc: { revision: 1 },
     });
@@ -79,7 +96,7 @@ export async function cart(action: "read" | "add" | "remove", sku?: unknown) {
         _id: { $in: removed.map((f) => f.id) },
       });
   }
-  const doc = await Purchases.findOne(filter).lean();
+  const doc = await Cart.findOne(filter).lean();
   return { ...summarize(doc?.items ?? []), revision: doc?.revision ?? 0 };
 }
 
@@ -102,20 +119,11 @@ export async function checkout(data: Record<string, unknown>) {
     ? { name: user.account.name, phone: user.account.phone }
     : customer(data);
   const key = user?.key ?? (await guestOwner());
-  let address;
-  if (data.addressIndex != null) {
-    const i = data.addressIndex;
-    if (
-      !user ||
-      typeof i !== "number" ||
-      !Number.isInteger(i) ||
-      !user.account.addresses[i]
-    )
-      throw new Problem("نشانی معتبر انتخاب کنید.");
-    address = user.account.addresses[i];
-  }
-  const draft =
-    key && (await Purchases.findOne({ owner: key, status: "cart" }).lean());
+  if (data.action !== "preview" && data.action !== "submit")
+    throw new Problem("ابتدا پیش‌فاکتور را بررسی کنید.");
+
+  if (key) await recoverCheckout(key);
+  const draft = key && (await Cart.findOne({ owner: key, ...editable }).lean());
   if (!draft || !draft.items.length)
     throw new Problem("سبد خرید خالی است.", 409);
   const { items, total } = priceCart(
@@ -135,7 +143,7 @@ export async function checkout(data: Record<string, unknown>) {
       "مشخصات یا قیمت تغییر کرده است. محصول را حذف و دوباره اضافه کنید.",
       409,
     );
-  if (user && data.revision !== draft.revision)
+  if (data.revision !== draft.revision)
     throw new Problem("سبد تغییر کرده است. صفحه را تازه‌سازی کنید.", 409);
   const files = draft.items.flatMap((item) => item.files ?? []);
   if (files.length) {
@@ -156,24 +164,41 @@ export async function checkout(data: Record<string, unknown>) {
     ...item,
     files: draft.items[i].files,
   }));
-  const number = "CH-" + randomBytes(6).toString("hex").toUpperCase();
-  const result = await Purchases.updateOne(
-    { _id: draft._id, owner: key, status: "cart", revision: draft.revision },
-    {
-      $set: {
-        status: "pending",
-        customer: contact,
-        items: snapshot,
-        address,
-        filesConfirmedAt: files.length ? new Date() : undefined,
-        total,
-        number,
-        submittedAt: new Date(),
-      },
-    },
-    { runValidators: true },
+  const quote = quoteDelivery(
+    data.method,
+    total,
+    (await checkoutOptions()).methods,
   );
-  if (!result.modifiedCount)
-    throw new Problem("سبد تغییر کرده است. دوباره بررسی کنید.", 409);
-  return { number };
+  const address =
+    quote.delivery.method === "pickup"
+      ? undefined
+      : addresses([data.address])[0];
+  const billing = parseBilling(data.billing, contact.name);
+  const invoice = {
+    customer: contact,
+    billing,
+    address,
+    items: snapshot,
+    subtotal: total,
+    ...quote,
+  };
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([String(draft._id), draft.revision, invoice]))
+    .digest("hex");
+  if (data.action === "preview") return { ...invoice, fingerprint };
+  if (data.fingerprint !== fingerprint)
+    throw new Problem(
+      "پیش‌فاکتور تغییر کرده است. دوباره آن را بررسی کنید.",
+      409,
+    );
+  const number = "CH-" + randomBytes(6).toString("hex").toUpperCase();
+  return submitCart(draft, snapshot, {
+    customer: contact,
+    billing,
+    address,
+    filesConfirmedAt: files.length ? new Date() : undefined,
+    ...quote,
+    number,
+    submittedAt: new Date(),
+  });
 }

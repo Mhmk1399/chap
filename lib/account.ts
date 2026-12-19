@@ -5,7 +5,8 @@ import { sendCode, verifyCode } from "./otp";
 import { cookies } from "next/headers";
 import { User } from "@/models/user";
 import { Sessions } from "@/models/session";
-import { Purchases } from "@/models/shop";
+import { Cart, editable } from "@/models/cart";
+import { orderHistory, recoverCheckout } from "./orders";
 import { guestOwner } from "./guest";
 import { encodePassword, matches } from "./password";
 import { Problem } from "./http";
@@ -86,12 +87,7 @@ export async function requireCustomer() {
 }
 export async function history(current: Awaited<ReturnType<typeof getAccount>>) {
   if (!current) return { sms: smsEnabled(), account: null, orders: [] };
-  const orders = await Purchases.find(
-    { owner: current.key, status: { $ne: "cart" } },
-    "-_id number submittedAt status items total address paidRef tracking review",
-  )
-    .sort({ submittedAt: -1 })
-    .lean();
+  const orders = await orderHistory(current.key);
   return {
     management: current.management,
     payment: !!gateway(),
@@ -102,22 +98,27 @@ export async function history(current: Awaited<ReturnType<typeof getAccount>>) {
 async function mergeGuest(key: string) {
   const guest = await guestOwner();
   if (!guest) return;
-  const draft = await Purchases.findOne({
+  await Promise.all([recoverCheckout(guest), recoverCheckout(key)]);
+  const draft = await Cart.findOne({
     owner: guest,
-    status: "cart",
+    ...editable,
   }).lean();
   if (!draft?.items.length) return;
-  const filter = { owner: key, status: "cart" };
-  await Purchases.updateOne(filter, { $setOnInsert: filter }, { upsert: true });
+  const filter = { owner: key, ...editable };
+  await Cart.updateOne(
+    filter,
+    { $setOnInsert: { owner: key } },
+    { upsert: true },
+  );
   for (const item of draft.items) {
-    await Purchases.updateOne(
+    await Cart.updateOne(
       { ...filter, "items.sku": { $ne: item.sku } },
       { $push: { items: item }, $inc: { revision: 1 } },
     );
   }
-  await Purchases.deleteOne({
+  await Cart.deleteOne({
     _id: draft._id,
-    status: "cart",
+    ...editable,
     revision: draft.revision,
   });
 }

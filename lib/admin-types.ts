@@ -1,4 +1,4 @@
-import type { Product, Cart } from "./types";
+import type { Product, CustomerOrder } from "./types";
 export const statuses = {
   pending: "در انتظار بررسی",
   confirmed: "تأیید شده",
@@ -10,13 +10,9 @@ export const statuses = {
 } as const;
 export type AdminProduct = Product & { active: boolean; revision?: number };
 export type Category = { id: string; title: string };
-export type AdminOrder = Cart & {
-  address?: import("./types").Address;
-  number: string;
+export type AdminOrder = CustomerOrder & {
   customer: { name: string; phone: string };
-  submittedAt: string;
   revision: number;
-  status: keyof typeof statuses;
 };
 export type AdminData = {
   me: Viewer;
@@ -27,6 +23,28 @@ export type AdminData = {
   products: AdminProduct[];
   categories: Category[];
   orders: AdminOrder[];
+  payments: {
+    id: string;
+    number: string;
+    customer?: AdminOrder["customer"];
+    amount: number;
+    status: "pending" | "expired" | "paid";
+    requestedAt: string;
+    paidAt?: string;
+    paidRef?: string;
+    canVerify: boolean;
+  }[];
+  shipping?: import("./types").ShippingConfig;
+  shipments: (Pick<
+    AdminOrder,
+    | "delivery"
+    | "number"
+    | "customer"
+    | "address"
+    | "revision"
+    | "status"
+    | "tracking"
+  > & { shippedAt?: string; deliveredAt?: string })[];
 };
 
 export const areas = {
@@ -35,6 +53,9 @@ export const areas = {
   categories: "دسته‌بندی‌ها",
   prices: "قیمت‌ها",
   orders: "سفارش‌ها",
+  payments: "پرداخت‌ها",
+  shipments: "ارسال‌ها",
+  shipping: "روش‌های ارسال",
 } as const;
 export type Area = keyof typeof areas;
 export type Level = "none" | "read" | "write";

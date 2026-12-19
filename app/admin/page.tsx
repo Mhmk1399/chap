@@ -1,7 +1,15 @@
 "use client";
+import { HeroEditor } from "./hero-editor";
+import { ImageIcon } from "lucide-react";
+import { SellerEditor } from "./seller-editor";
+import { FileText } from "lucide-react";
+import { AdminInvoice } from "./invoice";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  CreditCard,
+  Truck,
+  Route,
   Layers,
   Menu,
   X,
@@ -37,6 +45,9 @@ import { ProductForm } from "./product-form";
 import { Users } from "./users";
 import { Prices } from "./prices";
 import { addressText, FileLink } from "@/app/account/shared";
+import { ShippingEditor } from "./shipping-editor";
+import { Commerce } from "./commerce";
+import { deliveryName, deliveryTime, deliveryCost } from "@/lib/delivery";
 import { Dashboard } from "./dashboard";
 import "./admin.css";
 import "./dashboard.css";
@@ -47,6 +58,11 @@ const sections = {
   categories: ["دسته‌بندی‌ها", Shapes],
   prices: ["قیمت‌ها", Tags],
   orders: ["سفارش‌ها", ClipboardList],
+  payments: ["پرداخت‌ها", CreditCard],
+  shipments: ["ارسال‌ها", Truck],
+  shipping: ["روش‌های ارسال", Route],
+  hero: ["اسلایدر صفحه اصلی", ImageIcon],
+  seller: ["تنظیمات فاکتور", FileText],
   users: ["کاربران و دسترسی‌ها", UsersRound],
 } as const;
 type Section = keyof typeof sections;
@@ -185,7 +201,8 @@ export default function Admin() {
   }
   const { products, categories, orders } = data;
   const { me } = data;
-  const allowed = panelSections(me);
+  const allowed: Section[] = panelSections(me);
+  if (me.owner) allowed.push("hero", "seller");
   const tab = allowed.includes(currentTab) ? currentTab : allowed[0];
   const editProduct = me.permissions.products === "write";
   const editAll = editProduct && me.permissions.prices === "write";
@@ -347,6 +364,8 @@ export default function Admin() {
               بگیرید.
             </p>
           )}
+          {tab === "hero" && me.owner && <HeroEditor />}
+          {tab === "seller" && me.owner && <SellerEditor />}
           {tab === "users" && me.owner && (
             <Users roles={data.roles} users={data.users} save={request} />
           )}
@@ -365,6 +384,7 @@ export default function Admin() {
               recent={
                 <Orders
                   writable={editOrder}
+                  ship={me.permissions.shipments === "write"}
                   orders={orders.slice(0, 4)}
                   save={request}
                   compact
@@ -398,10 +418,28 @@ export default function Admin() {
                 <ProductList data={data} open={open} save={request} />
               </div>
             ))}
+          {tab === "shipping" && data.shipping && (
+            <ShippingEditor
+              key={data.shipping.revision}
+              config={data.shipping}
+              write={me.permissions.shipping === "write"}
+              save={request}
+            />
+          )}
+          {(tab === "payments" || tab === "shipments") && (
+            <Commerce
+              key={tab}
+              tab={tab}
+              data={data}
+              save={request}
+              initial={filter}
+            />
+          )}
           {tab === "orders" && (
             <div className="panel">
               <Orders
                 writable={editOrder}
+                ship={me.permissions.shipments === "write"}
                 orders={orders}
                 save={request}
                 initial={filter}
@@ -662,6 +700,7 @@ function ProductList({
 }
 
 function Orders({
+  ship,
   writable,
   orders,
   save,
@@ -669,8 +708,9 @@ function Orders({
   initial = "",
 }: {
   writable: boolean;
+  ship: boolean;
   orders: AdminData["orders"];
-  save: Save;
+  save: (payload?: object) => Promise<boolean>;
   compact?: boolean;
   initial?: string;
 }) {
@@ -678,7 +718,9 @@ function Orders({
   const [status, filter] = useState(initial);
   const list = orders.filter(
     (o) =>
-      (!status || o.status === status) &&
+      (status === "invoice"
+        ? o.billing?.official && !o.invoiceIssuedAt && o.status !== "cancelled"
+        : !status || o.status === status) &&
       normalize(
         [o.number, o.customer.name, o.customer.phone].join(" "),
       ).includes(normalize(q)),
@@ -694,6 +736,7 @@ function Orders({
             onChange={(e) => filter(e.target.value)}
           >
             <option value="">همه وضعیت‌ها</option>
+            <option value="invoice">فاکتورهای در انتظار صدور</option>
             <Options />
           </select>
         </div>
@@ -735,7 +778,7 @@ function Orders({
                         number: o.number,
                         revision: o.revision,
                         status: next,
-                        tracking: form.get("tracking"),
+                        tracking: ship ? form.get("tracking") : undefined,
                         review: form.get("review"),
                       });
                   }}
@@ -745,7 +788,24 @@ function Orders({
                     aria-label="وضعیت جدید"
                     defaultValue={o.status}
                   >
-                    <Options />
+                    {ship ? (
+                      <Options />
+                    ) : (
+                      Object.entries(statuses)
+                        .filter(
+                          ([k]) =>
+                            k === o.status ||
+                            (!o.tracking &&
+                              ![o.status, k].some(
+                                (s) => s === "shipped" || s === "delivered",
+                              )),
+                        )
+                        .map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))
+                    )}
                   </select>
                   <input
                     name="review"
@@ -754,13 +814,16 @@ function Orders({
                     defaultValue={o.review}
                     maxLength={300}
                   />
-                  <input
-                    name="tracking"
-                    aria-label="کد رهگیری ارسال"
-                    placeholder="کد رهگیری ارسال"
-                    defaultValue={o.tracking}
-                    maxLength={64}
-                  />
+                  {ship && (
+                    <input
+                      name="tracking"
+                      aria-label="کد رهگیری ارسال"
+                      placeholder="کد رهگیری ارسال"
+                      defaultValue={o.tracking}
+                      maxLength={64}
+                    />
+                  )}
+                  {!ship && o.tracking && <bdi>{o.tracking}</bdi>}
                   <button className="primary">ثبت وضعیت</button>
                 </form>
               )}
@@ -773,6 +836,13 @@ function Orders({
             {!writable && (
               <p>
                 {o.review} {o.tracking}
+              </p>
+            )}
+            <AdminInvoice order={o} edit={writable} refresh={save} />
+            {o.delivery && (
+              <p>
+                {deliveryName(o.delivery)} · {deliveryCost(o.delivery)} ·{" "}
+                {deliveryTime(o.delivery)}
               </p>
             )}
             {o.address && (

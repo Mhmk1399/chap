@@ -1,3 +1,4 @@
+import { quantityField } from "./print-quantity";
 import type { OptionField, PriceRule, Pricing } from "./types";
 
 export const MAX_PRICE = 1_000_000_000_000;
@@ -36,6 +37,34 @@ export function validatePricing(raw: unknown, fields: OptionField[]): Pricing {
   )
     throw new Error("ساختار قیمت‌گذاری نامعتبر است.");
   checkBase(raw.base);
+  if ("runs" in raw && raw.runs !== undefined) {
+    const field = quantityField(fields);
+    if (
+      !field ||
+      !("runField" in raw) ||
+      raw.runField !== field.name ||
+      !Array.isArray(raw.runs) ||
+      raw.runs.length !== field.values.length
+    )
+      throw new Error("برای هر تیراژ یک قیمت پایه وارد کنید.");
+    const other = fields.filter((f) => f !== field);
+    const shared = validatePricing({ base: 0, rules: raw.rules }, other);
+    const remaining = new Set(field.values);
+    const runs = raw.runs.map((r) => {
+      if (
+        !r ||
+        !remaining.delete(r.value) ||
+        !Number.isSafeInteger(r.base) ||
+        r.base < 1
+      )
+        throw new Error("قیمت پایه هر تیراژ باید عدد صحیح و مثبت باشد.");
+      return {
+        value: r.value,
+        ...validatePricing({ base: r.base, rules: r.rules }, other),
+      };
+    });
+    return { ...shared, runField: field.name, runs };
+  }
   const remaining = new Map(fields.map((f) => [f.name, new Set(f.values)]));
   const rules = raw.rules.map((rule): PriceRule => {
     if (
@@ -52,7 +81,40 @@ export function validatePricing(raw: unknown, fields: OptionField[]): Pricing {
 }
 
 // Use scaled integers for percentages and multipliers, then round ONCE to toman.
-export function compilePricing(pricing: Pricing) {
+export function runPricing(
+  pricing: Pricing,
+  run: NonNullable<Pricing["runs"]>[number],
+) {
+  const keys = new Set(
+    run.rules.map((r) => JSON.stringify([r.field, r.value])),
+  );
+  return {
+    base: run.base,
+    rules: [
+      ...pricing.rules.filter(
+        (r) => !keys.has(JSON.stringify([r.field, r.value])),
+      ),
+      ...run.rules,
+    ],
+  };
+}
+export function compilePricing(
+  pricing: Pricing,
+): (options: Record<string, string>) => number {
+  if (pricing.runs && pricing.runField) {
+    const name = pricing.runField;
+    const quotes = new Map(
+      pricing.runs.map((run) => [
+        run.value,
+        compilePricing(runPricing(pricing, run)),
+      ]),
+    );
+    return (options) => {
+      const calculate = quotes.get(options[name]);
+      if (!calculate) throw new Error("قیمت تیراژ مشخص نیست.");
+      return calculate(options);
+    };
+  }
   checkBase(pricing.base);
   const index = new Map<string, Map<string, PriceRule>>();
   for (const rule of pricing.rules) {

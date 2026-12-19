@@ -1,5 +1,8 @@
-import { Purchases } from "@/models/shop";
-import { requireCustomer } from "./account";
+import { issueAfterPayment } from "./invoices";
+import { Order } from "@/models/order";
+import { Payment } from "@/models/payment";
+import { getAccount } from "./account";
+import { guestOwner } from "./guest";
 import { Problem } from "./http";
 import { gateway, zarin } from "./gateways";
 
@@ -10,7 +13,8 @@ const payUrl = (authority: string) => ({
 export async function startPayment(number: unknown) {
   const config = gateway();
   if (!config) throw new Problem("درگاه فعال نیست.", 503);
-  const { key } = await requireCustomer();
+  const key = (await getAccount())?.key ?? (await guestOwner());
+  if (!key) throw new Problem("نشست خرید معتبر نیست.", 401);
   return beginForOwner(key, number);
 }
 export async function beginForOwner(key: string, number: unknown) {
@@ -21,19 +25,35 @@ export async function beginForOwner(key: string, number: unknown) {
   const filter = {
     number,
     owner: key,
-    status: "confirmed",
-    paidRef: { $exists: false },
+    $or: [
+      { status: "confirmed" },
+      { status: "pending", "delivery.method": { $exists: true } },
+    ],
   };
-  const order = await Purchases.findOne(filter).lean();
-  if (!order?.total) throw new Problem("سفارش قابل پرداخت نیست.", 409);
-  if (order.authority) {
-    if (await verifyPayment(order.authority))
-      return { url: "/account?payment=success" };
-    if (
-      !order.requestedAt ||
-      Date.now() - order.requestedAt.getTime() < 3600000
-    )
-      return payUrl(order.authority);
+  const order = await Order.findOne(filter).lean();
+  const conflict = () =>
+    new Problem("سفارش قابل پرداخت نیست یا تغییر کرده است.", 409);
+  if (!order) throw conflict();
+  const paid = { order: order._id, status: "paid" };
+  if (await Payment.exists(paid)) throw conflict();
+  const pending = await Payment.findOne({
+    order: order._id,
+    status: "pending",
+  }).lean();
+  if (pending?.authority) {
+    if (await verifyPayment(pending.authority))
+      return {
+        url: key.startsWith("customer:")
+          ? "/account?payment=success"
+          : "/cart?order=" + number,
+      };
+    if (Date.now() - pending.requestedAt.getTime() < 3600000)
+      return payUrl(pending.authority);
+    const expired = await Payment.updateOne(
+      { _id: pending._id, status: "pending" },
+      { $set: { status: "expired" } },
+    );
+    if (!expired.modifiedCount) throw conflict();
   }
   const data = await zarin("request", order.total, {
     description: "سفارش چاپ " + number,
@@ -45,39 +65,47 @@ export async function beginForOwner(key: string, number: unknown) {
     !valid.test(data.authority)
   )
     throw new Problem("درخواست پرداخت پذیرفته نشد.", 502);
-  const updated = await Purchases.updateOne(
-    {
-      ...filter,
-      revision: order.revision,
-      authority: order.authority ?? { $exists: false },
-    },
-    {
-      $set: { authority: data.authority, requestedAt: new Date() },
-      $inc: { revision: 1 },
-    },
-  );
-  if (!updated.modifiedCount)
-    throw new Problem("سفارش تغییر کرد. صفحه را تازه کنید.", 409);
+  if (
+    !(await Order.exists({ ...filter, revision: order.revision })) ||
+    (await Payment.exists(paid))
+  )
+    throw conflict();
+  try {
+    await Payment.create({
+      order: order._id,
+      amount: order.total,
+      authority: data.authority,
+      status: "pending",
+    });
+  } catch (e) {
+    if (e instanceof Error && "code" in e && e.code === 11000) throw conflict();
+    throw e;
+  }
   return payUrl(data.authority);
 }
 export async function verifyPayment(authority: string) {
   if (!valid.test(authority)) return false;
-  const order = await Purchases.findOne({ authority }).lean();
-  if (!order?.total) return false;
-  if (order.paidRef) return true;
-  const data = await zarin("verify", order.total, { authority });
+  const payment = await Payment.findOne({ authority }).lean();
+  if (!payment) return false;
+  if (payment.status === "paid") {
+    await issueAfterPayment(payment.order);
+    return true;
+  }
+  if (!(await Order.exists({ _id: payment.order, total: payment.amount })))
+    return false;
+  const data = await zarin("verify", payment.amount, { authority });
   if (data.code === -51) return false;
   if (![100, 101].includes(data.code) || !/^\d+$/.test(String(data.ref_id)))
     throw new Problem("وضعیت تراکنش مشخص نیست.", 502);
-  const result = await Purchases.updateOne(
-    { authority, paidRef: { $exists: false }, total: order.total },
-    {
-      $set: { paidRef: String(data.ref_id), paidAt: new Date() },
-      $inc: { revision: 1 },
-    },
+  const paidRef = String(data.ref_id);
+  const result = await Payment.updateOne(
+    { _id: payment._id, status: { $ne: "paid" } },
+    { $set: { status: "paid", paidRef, paidAt: new Date() } },
+    { runValidators: true },
   );
-  return (
+  const paid =
     !!result.modifiedCount ||
-    !!(await Purchases.exists({ authority, paidRef: String(data.ref_id) }))
-  );
+    !!(await Payment.exists({ _id: payment._id, status: "paid", paidRef }));
+  if (paid) await issueAfterPayment(payment.order);
+  return paid;
 }

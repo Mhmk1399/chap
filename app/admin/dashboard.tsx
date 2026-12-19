@@ -3,10 +3,10 @@ import {
   ClipboardList,
   Clock3,
   Package,
-  UsersRound,
   Tags,
   Shapes,
   Printer,
+  CreditCard,
   Truck,
   PackageCheck,
   CircleCheck,
@@ -102,14 +102,35 @@ export function Dashboard({ data, go, open, recent }: Props) {
       Package,
       "products",
     ]);
-  if (me.owner)
-    tiles.push(["کاربران و نقش‌ها", data.userCount, UsersRound, "users"]);
-  else {
+  if (!me.owner) {
     if (can("prices"))
       tiles.push(["تعرفه محصولات", products.length, Tags, "prices"]);
     if (can("categories"))
       tiles.push(["دسته‌بندی‌ها", categories.length, Shapes, "categories"]);
   }
+  if (can("payments"))
+    tiles.push([
+      "در انتظار پرداخت",
+      data.payments.filter((p) => p.status === "pending").length,
+      CreditCard,
+      "payments",
+      "pending",
+    ]);
+  if (can("shipments"))
+    tiles.push([
+      "آماده ارسال",
+      data.shipments.filter((s) => s.status === "ready").length,
+      Truck,
+      "shipments",
+      "ready",
+    ]);
+  if (can("shipping") && data.shipping)
+    tiles.push([
+      "روش‌های فعال ارسال",
+      data.shipping.methods.filter((m) => m.active).length,
+      Truck,
+      "shipping",
+    ]);
   if (!tiles.length)
     return (
       <p className="panel">هنوز دسترسی کاری برای این نقش تعریف نشده است.</p>

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { forCalculation } from "@/lib/product-runs";
 import { fieldsFor } from "@/lib/variants";
 import { money, fa } from "@/components/store";
 import type { AdminProduct } from "@/lib/admin-types";
@@ -39,7 +40,7 @@ export function Prices({
       {product && (
         <PriceForm
           key={product.slug + ":" + product.revision + ":" + write}
-          product={product}
+          product={forCalculation(product)}
           save={save}
           write={write}
         />
@@ -94,6 +95,7 @@ function PriceForm({
       }}
     >
       <PriceEditor
+        slug={product.slug}
         settings={settings}
         fields={fields}
         result={preview}

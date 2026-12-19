@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { catalog } from "../lib/catalog";
 import { priceCart, customer, Problem } from "../lib/shop";
-import { Products } from "../models/shop";
+import { Products } from "../models/product";
 
 test("catalog validates and all SKUs are unique", () => {
   const skus = catalog.flatMap((p) => p.variants.map((v) => v.sku));

@@ -1,0 +1,49 @@
+.editor p,
+.editor small,
+.foot span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 2;
+}
+.editor .row {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 18px;
+  margin: 14px 0;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.fields :is(select, input) {
+  width: 100%;
+  min-width: 0;
+}
+.editor .toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.toggle input {
+  accent-color: var(--ocean);
+}
+.editor .foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--white);
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.editor .foot [role="alert"] {
+  color: var(--error);
+  font-weight: bold;
+}

@@ -3,7 +3,7 @@ import { connect } from "./db";
 import { imageId } from "./media";
 import { Problem } from "./shop";
 import { Images } from "@/models/media";
-import { Products } from "@/models/shop";
+import { Products } from "@/models/product";
 
 export async function readImage(request: Request, id: string, admin: boolean) {
   const missing = () =>

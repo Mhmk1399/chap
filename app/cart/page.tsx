@@ -1,16 +1,11 @@
 "use client";
 import Link from "next/link";
-import { useState, useRef } from "react";
-import { CheckCircle2, Trash2, Upload, UserRound } from "lucide-react";
+import { Checkout, Steps, Result } from "./checkout";
+import { useEffect, useState, useRef } from "react";
+import { Trash2, Upload, UserRound } from "lucide-react";
 import { api, money, message, Status, useShop } from "@/components/store";
 import { Cover } from "@/components/gallery";
-import {
-  useAccount,
-  FileLink,
-  sideTitle,
-  digits,
-  addressText,
-} from "@/app/account/shared";
+import { useAccount, FileLink, sideTitle } from "@/app/account/shared";
 import type { Cart, CartItem, PrintFile } from "@/lib/types";
 import s from "./basket.module.css";
 
@@ -105,36 +100,31 @@ export default function Basket() {
   const { cart, setCart, cartError, products } = useShop();
   const { data, error: accountError } = useAccount();
   const [receipt, setReceipt] = useState("");
+  useEffect(
+    () => setReceipt(new URLSearchParams(location.search).get("order") ?? ""),
+    [],
+  );
+  const [checkout, open] = useState(false);
   const lock = useRef(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [address, setAddress] = useState("");
+
   const [confirmed, setConfirmed] = useState(false);
   if (!cart || !data) return <Status error={cartError || accountError} />;
   const { account } = data;
+  if (receipt) return <Result number={receipt} account={account} />;
   const attached = cart.items.some((i) => i.files?.length);
   if (!cart.items.length)
     return (
       <section className="status">
-        {receipt ? (
-          <>
-            <CheckCircle2 size={40} />
-            <h1>درخواست شما ثبت شد</h1>
-            <p>
-              شماره پیگیری <b dir="ltr">{receipt}</b>
-            </p>
-            {account && (
-              <Link href="/account?view=shop">مشاهده سفارش‌های من</Link>
-            )}
-          </>
-        ) : (
-          <h1>سبد خرید شما خالی است</h1>
-        )}
+        <h1>سبد خرید شما خالی است</h1>
         <Link href="/#catalog" className="action">
           مشاهده محصولات
         </Link>
       </section>
     );
+  if (checkout)
+    return <Checkout account={account} cart={cart} back={() => open(false)} />;
   async function request(label: string, action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
@@ -155,6 +145,7 @@ export default function Basket() {
       <p className="crumb">
         <Link href="/#catalog">محصولات</Link> / سبد خرید
       </p>
+      <Steps step={0} />
       <h1>سبد خرید</h1>
       <div className={"basketPage " + s.page}>
         <section>
@@ -164,7 +155,8 @@ export default function Basket() {
               <div>
                 <Link href="/account?next=cart">ورود یا ثبت‌نام</Link>
                 <p>
-                  برای پیوست فایل چاپ، انتخاب نشانی و پیگیری سفارش وارد شوید.
+                  برای پیوست فایل چاپ، استفاده از نشانی‌های ذخیره‌شده و پیگیری
+                  سفارش وارد شوید.
                 </p>
               </div>
             </div>
@@ -220,107 +212,36 @@ export default function Basket() {
           <Link href="/#catalog">+ ادامه خرید</Link>
         </section>
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const inputs = new FormData(event.currentTarget);
-            request("در حال ثبت درخواست…", async () => {
-              const order = await api<{ number: string }>("orders", "POST", {
-                total: cart.total,
-                ...(account
-                  ? {
-                      revision: cart.revision,
-                      confirmFiles: attached && confirmed,
-                      ...(address !== ""
-                        ? { addressIndex: Number(address) }
-                        : {}),
-                    }
-                  : {
-                      name: String(inputs.get("name")).trim(),
-                      phone: digits(String(inputs.get("phone"))),
-                    }),
-              });
-              setReceipt(order.number);
-              setCart({ items: [], total: 0 });
-              window.scrollTo(0, 0);
-            });
+          onSubmit={(e) => {
+            e.preventDefault();
+            open(true);
+            window.scrollTo(0, 0);
           }}
         >
           <div className="sum">
             جمع چاپ <strong>{money(cart.total)}</strong>
           </div>
-          {account ? (
-            <div className={s.identity}>
-              <strong>{account.name}</strong> · <bdi>{account.phone}</bdi>
-              {account.addresses.length > 0 && (
-                <label>
-                  نشانی ارسال (اختیاری)
-                  <select
-                    disabled={!!busy}
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                  >
-                    <option value="">هماهنگی پس از ثبت</option>
-                    {account.addresses.map((a, i) => (
-                      <option key={i} value={i}>
-                        {a.title} · {a.city}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {address !== "" && (
-                <p>{addressText(account.addresses[Number(address)])}</p>
-              )}
-              <Link href="/account?next=cart">
-                {account.addresses.length ? "مدیریت نشانی‌ها" : "افزودن نشانی"}
-              </Link>
-              {attached && (
-                <label className={s.check}>
-                  <input
-                    name="confirmFiles"
-                    type="checkbox"
-                    required
-                    disabled={!!busy}
-                    checked={confirmed}
-                    onChange={(e) => setConfirmed(e.target.checked)}
-                  />
-                  فایل‌های پیوست را بررسی کرده‌ام و برای چاپ تأیید می‌کنم.
-                </label>
-              )}
-            </div>
-          ) : (
-            <>
-              <b>ثبت درخواست مهمان</b>
-              <label>
-                نام و نام خانوادگی
+          <div className={s.identity}>
+            {attached && (
+              <label className={s.check}>
                 <input
-                  name="name"
-                  autoComplete="name"
+                  name="confirmFiles"
+                  type="checkbox"
                   required
-                  minLength={2}
-                  maxLength={70}
+                  disabled={!!busy}
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
                 />
+                فایل‌های پیوست را بررسی کرده‌ام و برای چاپ تأیید می‌کنم.
               </label>
-              <label>
-                شماره موبایل
-                <input
-                  name="phone"
-                  type="tel"
-                  dir="ltr"
-                  autoComplete="tel"
-                  placeholder="09123456789"
-                  required
-                  maxLength={11}
-                />
-              </label>
-            </>
-          )}
-          <p>این مرحله فقط برای ثبت درخواست است و پرداختی انجام نمی‌شود.</p>
+            )}
+          </div>
+          <p>روش تحویل و هزینه ارسال را در مرحله بعد بررسی کنید.</p>
           <button
             disabled={!!busy || !!(attached && !confirmed)}
             className="action"
           >
-            ثبت درخواست چاپ
+            ادامه خرید و انتخاب نشانی
           </button>
         </form>
       </div>

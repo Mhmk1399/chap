@@ -100,7 +100,7 @@ export function Rates({
   return (
     <div className="panel">
       <div className="bar">
-        <h2>{!lockStatus && <i>۴</i>}قیمت و زمان چاپ</h2>
+        <h2>{!lockStatus && <i>۵</i>}قیمت و زمان چاپ</h2>
         <span className="pill">
           {fa(active)} فعال از {fa(rows.length)} ترکیب
         </span>

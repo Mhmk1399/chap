@@ -282,3 +282,11 @@
     min-height: 40px;
   }
 }
+.admin .run-entry,.admin .run-list>div{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:14px;background:var(--surface);border-radius:12px;margin:12px 0}
+.admin .print-runs label{display:grid;gap:6px;flex:1 1 155px;min-width:0;font-size:13px}
+.admin .run-list{max-height:360px;overflow:auto}
+.admin .run-list>div{background:var(--white);border:1px solid var(--line);align-items:center;margin:6px 0}
+.admin .run-list b{min-width:100px}
+.admin .run-list label{display:flex;align-items:center;flex-wrap:wrap}
+.admin .run-list input{max-width:210px}
+.admin .run-list svg{width:17px}

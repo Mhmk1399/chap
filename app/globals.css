@@ -151,6 +151,8 @@ ol {
   align-items: center;
 }
 .heroText {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 9% 13% 9% 0;
 }
 .heroText h1 {
@@ -716,7 +718,7 @@ p[role="alert"] {
   }
   .heroText em {
     margin-right: 6px;
-    white-space: nowrap;
+    white-space: normal;
   }
   .heroText p {
     margin: 10px 0 16px;
@@ -779,4 +781,28 @@ p[role="alert"] {
   * {
     transition: none !important;
   }
+}
+.heroPoster {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.46;
+}
+.heroPoster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+a.heroPoster:focus-visible {
+  outline: 3px solid var(--hero-highlight);
+  outline-offset: -4px;
+}
+
+.heroText p,
+.heroText h1 em {
+  white-space: pre-line;
+}
+.heroText .action {
+  max-width: 100%;
+  white-space: normal;
 }

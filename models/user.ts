@@ -13,6 +13,9 @@ const permissions = new Schema(
       k,
       {
         ...required,
+        ...(["payments", "shipments", "shipping"].includes(k)
+          ? { default: "none" }
+          : {}),
         enum: k === "dashboard" ? ["none", "read"] : ["none", "read", "write"],
       },
     ]),
