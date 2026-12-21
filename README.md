@@ -43,6 +43,7 @@ npm run dev -- -H 127.0.0.1 -p 3000
 | --- | --- |
 | APP_URL | مبدأ عمومی HTTPS فروشگاه بدون مسیر، مانند https://shop.example.com |
 | ZARINPAL_MERCHANT_ID | شناسه پذیرنده زرین‌پال برای پرداخت واقعی |
+| SMSIR_LINE_NUMBER | شماره خط ارسال پیامک مراحل سفارش در SMS.ir، بدون فاصله |
 | SMSIR_API_KEY | کلید API پنل SMS.ir |
 | SMSIR_TEMPLATE_ID | شناسه عددی الگوی تأییدشده ارسال سریع SMS.ir |
 | SMSIR_OTP_PARAM | نام پارامتر بدون علامت #، برای الگوی `کد ورود شما #CODE#` مقدار `CODE` |

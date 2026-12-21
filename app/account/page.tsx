@@ -1,4 +1,7 @@
 "use client";
+import { OrderJourney } from "@/components/order-journey";
+import { TurnNotices } from "@/components/turn-notices";
+import { needsAction } from "@/lib/journey";
 import { BillingInfo, InvoiceLink } from "@/components/billing";
 import { PostTracking } from "@/components/post-tracking";
 import { useState, useEffect } from "react";
@@ -160,6 +163,22 @@ export default function AccountPage() {
         </nav>
       </aside>
       <section className={s.content}>
+        <TurnNotices
+          actor="customer"
+          orders={orders}
+          open={async () => {
+            setBusy(true);
+            setFailure("");
+            try {
+              setData(await api<AccountData>("account"));
+              setTab("orders");
+            } catch (e) {
+              setFailure(message(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
         {failure && <p role="alert">{failure}</p>}
         {cart && (
           <Link className={s.return} href="/cart">
@@ -725,7 +744,12 @@ function History({
             <bdi>{o.number}</bdi>
             <span>{new Date(o.submittedAt).toLocaleDateString("fa-IR")}</span>
             <b>{money(o.total)}</b>
-            <strong>{statuses[o.status]}</strong>
+            <strong>
+              {statuses[o.status]}
+              {o.status !== "cancelled" &&
+                needsAction(o.journeys, "customer") &&
+                " · نوبت شما"}
+            </strong>
             <ChevronDown size={18} />
           </summary>
           {o.billing && (
@@ -762,6 +786,18 @@ function History({
                 <b>{money(i.price)}</b>
               </div>
               <p>{Object.values(i.options).join("، ")}</p>
+              {o.journeys
+                ?.filter((j) => j.sku === i.sku)
+                .map((j) => (
+                  <OrderJourney
+                    key={j.sku}
+                    number={o.number}
+                    journey={j}
+                    actor="customer"
+                    cancelled={o.status === "cancelled"}
+                    refresh={refresh}
+                  />
+                ))}
               {i.files?.map((file) => (
                 <FileLink key={file.id} file={file} />
               ))}

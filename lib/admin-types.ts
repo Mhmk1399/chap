@@ -15,6 +15,7 @@ export type AdminOrder = CustomerOrder & {
   revision: number;
 };
 export type AdminData = {
+  journeySmsReady?: boolean;
   me: Viewer;
   userCount: number;
   users: ManagedUser[];

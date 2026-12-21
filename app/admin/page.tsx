@@ -1,4 +1,7 @@
 "use client";
+import { OrderJourney } from "@/components/order-journey";
+import { TurnNotices } from "@/components/turn-notices";
+import { needsAction } from "@/lib/journey";
 import { HeroEditor } from "./hero-editor";
 import { ImageIcon } from "lucide-react";
 import { SellerEditor } from "./seller-editor";
@@ -91,6 +94,7 @@ export default function Admin() {
   const [currentTab, setTab] = useState<Section>("dashboard");
   const [editor, setEditor] = useState<AdminProduct | null>(null);
   const [visible, setVisible] = useState(false);
+  const [turnKey, bump] = useState(0);
   const [filter, setFilter] = useState("");
   function go(to: Section, status = "") {
     setEditor(null);
@@ -344,6 +348,18 @@ export default function Admin() {
             </button>
           )}
         </div>
+        {editOrder && !editor && (
+          <TurnNotices
+            actor="admin"
+            orders={orders}
+            open={async () => {
+              if (await request()) {
+                go("orders");
+                bump((k) => k + 1);
+              }
+            }}
+          />
+        )}
         {(error || notice) && (
           <div className="feedback" role={error ? "alert" : "status"}>
             {error || notice}
@@ -399,6 +415,7 @@ export default function Admin() {
                 mode={editAll ? "all" : editProduct ? "metadata" : "view"}
                 showPrice={me.permissions.prices !== "none"}
                 initial={editor}
+                smsReady={!!data.journeySmsReady}
                 categories={categories}
                 onBack={() => go("products")}
                 addCategory={() => go("categories")}
@@ -438,6 +455,7 @@ export default function Admin() {
           {tab === "orders" && (
             <div className="panel">
               <Orders
+                key={turnKey}
                 writable={editOrder}
                 ship={me.permissions.shipments === "write"}
                 orders={orders}
@@ -718,9 +736,13 @@ function Orders({
   const [status, filter] = useState(initial);
   const list = orders.filter(
     (o) =>
-      (status === "invoice"
-        ? o.billing?.official && !o.invoiceIssuedAt && o.status !== "cancelled"
-        : !status || o.status === status) &&
+      (status === "journey"
+        ? o.status !== "cancelled" && needsAction(o.journeys, "admin")
+        : status === "invoice"
+          ? o.billing?.official &&
+            !o.invoiceIssuedAt &&
+            o.status !== "cancelled"
+          : !status || o.status === status) &&
       normalize(
         [o.number, o.customer.name, o.customer.phone].join(" "),
       ).includes(normalize(q)),
@@ -736,6 +758,7 @@ function Orders({
             onChange={(e) => filter(e.target.value)}
           >
             <option value="">همه وضعیت‌ها</option>
+            <option value="journey">مراحل در انتظار مدیر</option>
             <option value="invoice">فاکتورهای در انتظار صدور</option>
             <Options />
           </select>
@@ -756,7 +779,12 @@ function Orders({
             <strong>{o.customer.name}</strong>
             <span>{new Date(o.submittedAt).toLocaleDateString("fa-IR")}</span>
             <b>{money(o.total)}</b>
-            <span className="pill">{statuses[o.status]}</span>
+            <span className="pill">
+              {statuses[o.status]}
+              {o.status !== "cancelled" &&
+                needsAction(o.journeys, "admin") &&
+                " · نوبت مدیر"}
+            </span>
             <ChevronLeft />
           </summary>
           <div className="order-detail">
@@ -851,6 +879,17 @@ function Orders({
                 <span>{addressText(o.address)}</span>
               </div>
             )}
+            {o.journeys?.map((j) => (
+              <OrderJourney
+                key={j.sku}
+                number={o.number}
+                journey={j}
+                actor="admin"
+                disabled={!writable}
+                cancelled={o.status === "cancelled"}
+                refresh={save}
+              />
+            ))}
             {o.items.map((i) => (
               <div className="row" key={i.sku}>
                 <b>{i.title}</b>

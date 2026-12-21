@@ -13,6 +13,7 @@ export type Variant = {
   days: number;
 };
 export type Product = {
+  steps?: import("./journey").Step[];
   runPrices?: { value: string; base: number }[];
   printRuns?: {
     name: string;
@@ -89,6 +90,7 @@ export type Billing = {
   address?: string;
 };
 export type CustomerOrder = {
+  journeys?: import("./journey").Journey[];
   billing?: Billing;
   invoiceIssuedAt?: string;
   delivery?: Delivery;

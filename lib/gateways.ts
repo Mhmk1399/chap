@@ -95,3 +95,35 @@ export async function zarin(
     throw new Problem("ارتباط با درگاه ناموفق بود.", 502);
   return result.data;
 }
+
+export function journeySmsConfigured() {
+  const line = process.env.SMSIR_LINE_NUMBER?.trim() ?? "";
+  return (
+    !!process.env.SMSIR_API_KEY?.trim() &&
+    /^[1-9]\d*$/.test(line) &&
+    Number.isSafeInteger(Number(line))
+  );
+}
+export async function sendJourneySms(mobiles: string[], messageText: string) {
+  if (!journeySmsConfigured())
+    throw new Problem("خط پیامک مراحل تنظیم نشده است.", 503);
+  const res = await fetch("https://api.sms.ir/v1/send/bulk", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-API-KEY": process.env.SMSIR_API_KEY!.trim(),
+    },
+    body: JSON.stringify({
+      lineNumber: Number(process.env.SMSIR_LINE_NUMBER),
+      messageText,
+      mobiles,
+      sendDateTime: null,
+    }),
+    signal: AbortSignal.timeout(6000),
+    redirect: "error",
+    cache: "no-store",
+  });
+  if (!res.ok || (await res.json())?.status !== 1)
+    throw new Problem("ارسال پیامک مرحله انجام نشد.", 502);
+}

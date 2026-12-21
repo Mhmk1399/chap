@@ -1,4 +1,5 @@
 import { Schema, model, models, type Model } from "mongoose";
+import { journeySchema } from "./journey";
 import { billingSchema } from "./billing";
 import type { Billing } from "@/lib/types";
 import { deliverySchema } from "./delivery";
@@ -14,6 +15,7 @@ export type CheckoutClaim = {
   address?: Address;
   delivery?: Delivery;
   billing?: Billing;
+  journeys?: import("@/lib/journey").Journey[];
   submittedAt: Date;
   filesConfirmedAt?: Date;
   total: number;
@@ -26,6 +28,7 @@ const claim = new Schema<CheckoutClaim>(
     address: addressSchema,
     delivery: deliverySchema,
     billing: billingSchema,
+    journeys: { type: [journeySchema], default: undefined },
     submittedAt: { type: Date, required: true },
     filesConfirmedAt: Date,
   },
@@ -50,7 +53,7 @@ schema.index({ "items.files.id": 1 });
 if (
   process.env.NODE_ENV === "development" &&
   models.Cart &&
-  !models.Cart.schema.path("checkout.billing.kind")
+  !models.Cart.schema.path("checkout.journeys.steps.smsRejected")
 )
   models.Cart.db.deleteModel("Cart");
 export const Cart =

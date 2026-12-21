@@ -1,4 +1,5 @@
 "use client";
+import { JourneyEditor } from "./journey-editor";
 import { quantityField } from "@/lib/print-quantity";
 import { forCalculation, forStorage } from "@/lib/product-runs";
 import { PrintRuns } from "./print-runs";
@@ -30,6 +31,7 @@ import { Rates, draft, variant, type Rate } from "./product-rates";
 import "./product-form.css";
 
 type Props = {
+  smsReady?: boolean;
   mode: "all" | "metadata" | "view";
   showPrice: boolean;
   initial: AdminProduct;
@@ -67,6 +69,7 @@ const labelError = (e: unknown) =>
 const sig = (row: Variant) => signature(row.options);
 
 export function ProductForm({
+  smsReady,
   mode,
   showPrice,
   initial: stored,
@@ -76,6 +79,8 @@ export function ProductForm({
   onSave,
 }: Props) {
   const initial = forCalculation(stored);
+  const [steps, setSteps] = useState(initial.steps ?? []);
+  const [journey, showJourney] = useState(false);
   const [images, setImages] = useState(initial.images ?? []);
   const [uploading, setUploading] = useState(false);
   const savedFields = fieldsFor(initial);
@@ -305,6 +310,15 @@ export function ProductForm({
   return (
     <form
       className="builder"
+      onInvalidCapture={(e) => {
+        const el = e.target as HTMLElement;
+        const hidden = el.closest("[data-tab][hidden]");
+        if (hidden) {
+          e.preventDefault();
+          showJourney(hidden.getAttribute("data-tab") === "journey");
+          requestAnimationFrame(() => el.focus());
+        }
+      }}
       onSubmit={async (e) => {
         e.preventDefault();
         if (mode === "view" || uploading) return;
@@ -312,6 +326,7 @@ export function ProductForm({
         const read = (k: string) => String(data.get(k) ?? "").trim();
         const product = {
           ...initial,
+          steps,
           images,
           title: read("title"),
           category: read("category"),
@@ -370,314 +385,352 @@ export function ProductForm({
         }
       }}
     >
-      <div className="panel">
-        <div className="bar">
-          <h2>
-            <i>۱</i>مشخصات محصول
-          </h2>
-          <button type="button" onClick={onBack}>
-            <ArrowRight />
-            بازگشت
-          </button>
-        </div>
-        <fieldset disabled={mode === "view"}>
-          <div className="form-grid">
-            <label>
-              نام محصول
-              <input name="title" defaultValue={initial.title} required />
-            </label>
-            <label>
-              نشانی محصول (حروف انگلیسی کوچک، عدد یا خط تیره)
-              <input
-                name="slug"
-                dir="ltr"
-                defaultValue={initial.slug}
-                required
-                readOnly={!creating}
-                pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                placeholder="business-card"
-              />
-            </label>
-            <label>
-              دسته‌بندی
-              <select name="category" defaultValue={initial.category} required>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="actions">
-              <input
-                type="checkbox"
-                name="active"
-                defaultChecked={initial.active}
-              />
-              نمایش در فروشگاه
-            </label>
-          </div>
-          <label>
-            توضیحات
-            <textarea
-              name="description"
-              rows={2}
-              defaultValue={initial.description}
-              required
-            />
-          </label>
-        </fieldset>
-        <ProductImages
-          images={images}
-          onChange={setImages}
-          onBusy={setUploading}
-          readOnly={mode === "view"}
+      <div className="actions">
+        <button
+          type="button"
+          aria-pressed={!journey}
+          className={!journey ? "primary" : ""}
+          onClick={() => showJourney(false)}
+        >
+          محصول و قیمت‌گذاری
+        </button>
+        <button
+          type="button"
+          aria-pressed={journey}
+          className={journey ? "primary" : ""}
+          onClick={() => showJourney(true)}
+        >
+          مراحل سفارش ({fa(steps.length)})
+        </button>
+      </div>
+      <div data-tab="journey" hidden={!journey}>
+        <JourneyEditor
+          smsReady={smsReady}
+          steps={steps}
+          set={setSteps}
+          disabled={mode === "view"}
         />
       </div>
-      {mode !== "all" ? (
+      <div data-tab="main" hidden={journey}>
         <div className="panel">
-          <h2>ترکیب‌های محصول</h2>
-          {initial.variants.map((v) => (
-            <div key={v.sku} className="row">
-              <span>
-                {Object.entries(v.options)
-                  .map(([k, val]) => k + " " + val)
-                  .join("، ") || "محصول ساده"}
-                {v.active === false ? " (غیرفعال)" : ""}
-              </span>
-              {showPrice && <b>{v.price.toLocaleString("fa-IR")} تومان</b>}
-              {showPrice && (
-                <span>{v.days.toLocaleString("fa-IR")} روز کاری</span>
-              )}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <>
-          <PrintRuns
-            pending={setPendingRun}
-            values={runs}
-            settings={settings}
-            enable={() => {
-              settings.setTiered(true);
-              if (!formula) switchMode(true);
-            }}
-            change={(next, from, to) => {
-              if (from && to && quantity && from !== to)
-                settings.renameValue(quantity.name, from, to, true);
-              setRuns(next);
-              setError("");
-              setBuildError("");
-            }}
-          />
-          <div className="panel">
-            <div className="bar">
-              <h2>
-                <i>۳</i>ویژگی‌ها و گزینه‌ها
-              </h2>
-              <div className="actions">
-                {!options.length && (
-                  <button
-                    type="button"
-                    className="plain"
-                    onClick={() => {
-                      update(example.map(fieldDraft));
-                      if (!runs.length)
-                        setRuns(["۵۰۰ عدد", "۱۰۰۰ عدد", "۲۰۰۰ عدد"]);
-                    }}
-                  >
-                    نمونه کارت ویزیت
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={options.length >= MAX_FIELDS}
-                  onClick={addField}
-                >
-                  <Plus />
-                  افزودن ویژگی
-                </button>
-              </div>
-            </div>
-            {!options.length ? (
-              <p className="simple-note">
-                ویژگی‌های اختیاری مثل جنس، ابعاد یا روکش را اینجا اضافه کنید.
-              </p>
-            ) : (
-              <p>
-                برای ثبت هر گزینه روی «افزودن گزینه» بزنید یا کلید Enter را فشار
-                دهید.
-              </p>
-            )}
-            {options.map((f, i) => (
-              <div className="definition" key={f.key}>
-                <div className="field-actions">
-                  <b>ویژگی {fa(i + 1)}</b>
-                  <button
-                    type="button"
-                    title="انتقال به بالا"
-                    aria-label={"بالا بردن ویژگی " + (i + 1)}
-                    disabled={!i}
-                    onClick={() => move(i, i - 1)}
-                  >
-                    <ChevronUp />
-                  </button>
-                  <button
-                    type="button"
-                    title="انتقال به پایین"
-                    aria-label={"پایین بردن ویژگی " + (i + 1)}
-                    disabled={i === options.length - 1}
-                    onClick={() => move(i, i + 1)}
-                  >
-                    <ChevronDown />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={"حذف ویژگی " + (f.name || i + 1)}
-                    onClick={() =>
-                      update(options.filter((_, idx) => idx !== i))
-                    }
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
-                <div className="field-items">
-                  <label>
-                    نام ویژگی
-                    <input
-                      ref={i === options.length - 1 ? lastName : undefined}
-                      aria-label={"نام ویژگی " + (i + 1)}
-                      value={f.name}
-                      placeholder="مثلاً جنس"
-                      maxLength={60}
-                      onChange={(e) => modify(i, { name: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    نوع نمایش
-                    <select
-                      aria-label={"نمایش ویژگی " + (i + 1)}
-                      value={f.display}
-                      onChange={(e) =>
-                        modify(i, {
-                          display: e.target.value as OptionField["display"],
-                        })
-                      }
-                    >
-                      <option value="buttons">دکمه‌ای</option>
-                      <option value="select">فهرست کشویی</option>
-                    </select>
-                  </label>
-                  <label>
-                    راهنمای مشتری (اختیاری)
-                    <input
-                      maxLength={300}
-                      value={f.hint}
-                      placeholder="توضیح کوتاه برای انتخاب"
-                      onChange={(e) => modify(i, { hint: e.target.value })}
-                    />
-                  </label>
-                </div>
-                <OptionList
-                  shared={!!quantity && settings.tiered}
-                  settings={settings}
-                  field={f.name.trim()}
-                  enable={() => switchMode(true)}
-                  title={f.name || "ویژگی " + fa(i + 1)}
-                  values={f.values}
-                  change={(values, rename) => changeOptions(i, values, rename)}
+          <div className="bar">
+            <h2>
+              <i>۱</i>مشخصات محصول
+            </h2>
+            <button type="button" onClick={onBack}>
+              <ArrowRight />
+              بازگشت
+            </button>
+          </div>
+          <fieldset disabled={mode === "view"}>
+            <div className="form-grid">
+              <label>
+                نام محصول
+                <input name="title" defaultValue={initial.title} required />
+              </label>
+              <label>
+                نشانی محصول (حروف انگلیسی کوچک، عدد یا خط تیره)
+                <input
+                  name="slug"
+                  dir="ltr"
+                  defaultValue={initial.slug}
+                  required
+                  readOnly={!creating}
+                  pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                  placeholder="business-card"
                 />
+              </label>
+              <label>
+                دسته‌بندی
+                <select
+                  name="category"
+                  defaultValue={initial.category}
+                  required
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="actions">
+                <input
+                  type="checkbox"
+                  name="active"
+                  defaultChecked={initial.active}
+                />
+                نمایش در فروشگاه
+              </label>
+            </div>
+            <label>
+              توضیحات
+              <textarea
+                name="description"
+                rows={2}
+                defaultValue={initial.description}
+                required
+              />
+            </label>
+          </fieldset>
+          <ProductImages
+            images={images}
+            onChange={setImages}
+            onBusy={setUploading}
+            readOnly={mode === "view"}
+          />
+        </div>
+        {mode !== "all" ? (
+          <div className="panel">
+            <h2>ترکیب‌های محصول</h2>
+            {initial.variants.map((v) => (
+              <div key={v.sku} className="row">
+                <span>
+                  {Object.entries(v.options)
+                    .map(([k, val]) => k + " " + val)
+                    .join("، ") || "محصول ساده"}
+                  {v.active === false ? " (غیرفعال)" : ""}
+                </span>
+                {showPrice && <b>{v.price.toLocaleString("fa-IR")} تومان</b>}
+                {showPrice && (
+                  <span>{v.days.toLocaleString("fa-IR")} روز کاری</span>
+                )}
               </div>
             ))}
-            {options.length > 0 && (
-              <div className="field-more">
-                {options.length < MAX_FIELDS && (
-                  <button type="button" className="plain" onClick={addField}>
-                    <Plus />
-                    افزودن ویژگی بعدی
-                  </button>
-                )}
-                <span role="status">
-                  {options.length === MAX_FIELDS
-                    ? "به سقف ویژگی‌ها رسیدید. "
-                    : ""}
-                  {fa(options.length)} از {fa(MAX_FIELDS)} ویژگی
-                </span>
-              </div>
-            )}
-            {options.length > 0 && (
-              <div className="field-preview">
-                <strong>
-                  <Eye /> پیش‌نمایش گزینه‌ها
-                </strong>
-                {options.map((f, i) => (
-                  <div key={i}>
-                    <b>{f.name || "ویژگی " + fa(i + 1)}</b>
-                    <small>{f.hint}</small>
-                    {f.display === "select" ? (
-                      <select aria-label={"پیش‌نمایش " + f.name}>
-                        {f.values.map((v, n) => (
-                          <option key={n}>{v}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <div className="preview-options">
-                        {f.values.map((v, n) => (
-                          <span key={n}>{v}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-            {(fields.length > 0 || dirty || rows.length > 1) && (
-              <div className="bar generate">
-                <strong aria-live="polite">
-                  {count > 2000 ? "بیش از ۲٬۰۰۰" : fa(count)} ترکیب ممکن
-                </strong>
-                {formula ? (
-                  <small>ترکیب‌ها به‌صورت خودکار ساخته می‌شوند.</small>
-                ) : (
-                  <button type="button" className="primary" onClick={generate}>
-                    <Grid2x2 />
-                    ساخت ترکیب‌ها
-                  </button>
-                )}
-              </div>
-            )}
-            {autoError && <p role="alert">{autoError}</p>}
-            {buildError ? (
-              <p role="alert">{buildError}</p>
-            ) : (
-              dirty && (
-                <small>
-                  پس از ساخت، قیمت ترکیب‌های یکسان حفظ می‌شود. قیمت ترکیب‌های
-                  جدید را در مرحله بعد وارد کنید.
-                </small>
-              )
-            )}
           </div>
-          <PriceEditor
-            slug={initial.slug}
-            settings={settings}
-            fields={cleanFields}
-            result={preview}
-            onMode={switchMode}
-            numbered
-          />
-          {!dirty && !autoError && (
-            <Rates
-              key={batch + ":" + shape(fields)}
-              formula={formula}
-              rows={preview.rows}
-              setRows={changeRates}
-              fields={formula ? cleanFields : fields}
+        ) : (
+          <>
+            <PrintRuns
+              pending={setPendingRun}
+              values={runs}
+              settings={settings}
+              enable={() => {
+                settings.setTiered(true);
+                if (!formula) switchMode(true);
+              }}
+              change={(next, from, to) => {
+                if (from && to && quantity && from !== to)
+                  settings.renameValue(quantity.name, from, to, true);
+                setRuns(next);
+                setError("");
+                setBuildError("");
+              }}
             />
-          )}
-        </>
-      )}
+            <div className="panel">
+              <div className="bar">
+                <h2>
+                  <i>۳</i>ویژگی‌ها و گزینه‌ها
+                </h2>
+                <div className="actions">
+                  {!options.length && (
+                    <button
+                      type="button"
+                      className="plain"
+                      onClick={() => {
+                        update(example.map(fieldDraft));
+                        if (!runs.length)
+                          setRuns(["۵۰۰ عدد", "۱۰۰۰ عدد", "۲۰۰۰ عدد"]);
+                      }}
+                    >
+                      نمونه کارت ویزیت
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={options.length >= MAX_FIELDS}
+                    onClick={addField}
+                  >
+                    <Plus />
+                    افزودن ویژگی
+                  </button>
+                </div>
+              </div>
+              {!options.length ? (
+                <p className="simple-note">
+                  ویژگی‌های اختیاری مثل جنس، ابعاد یا روکش را اینجا اضافه کنید.
+                </p>
+              ) : (
+                <p>
+                  برای ثبت هر گزینه روی «افزودن گزینه» بزنید یا کلید Enter را
+                  فشار دهید.
+                </p>
+              )}
+              {options.map((f, i) => (
+                <div className="definition" key={f.key}>
+                  <div className="field-actions">
+                    <b>ویژگی {fa(i + 1)}</b>
+                    <button
+                      type="button"
+                      title="انتقال به بالا"
+                      aria-label={"بالا بردن ویژگی " + (i + 1)}
+                      disabled={!i}
+                      onClick={() => move(i, i - 1)}
+                    >
+                      <ChevronUp />
+                    </button>
+                    <button
+                      type="button"
+                      title="انتقال به پایین"
+                      aria-label={"پایین بردن ویژگی " + (i + 1)}
+                      disabled={i === options.length - 1}
+                      onClick={() => move(i, i + 1)}
+                    >
+                      <ChevronDown />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={"حذف ویژگی " + (f.name || i + 1)}
+                      onClick={() =>
+                        update(options.filter((_, idx) => idx !== i))
+                      }
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                  <div className="field-items">
+                    <label>
+                      نام ویژگی
+                      <input
+                        ref={i === options.length - 1 ? lastName : undefined}
+                        aria-label={"نام ویژگی " + (i + 1)}
+                        value={f.name}
+                        placeholder="مثلاً جنس"
+                        maxLength={60}
+                        onChange={(e) => modify(i, { name: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      نوع نمایش
+                      <select
+                        aria-label={"نمایش ویژگی " + (i + 1)}
+                        value={f.display}
+                        onChange={(e) =>
+                          modify(i, {
+                            display: e.target.value as OptionField["display"],
+                          })
+                        }
+                      >
+                        <option value="buttons">دکمه‌ای</option>
+                        <option value="select">فهرست کشویی</option>
+                      </select>
+                    </label>
+                    <label>
+                      راهنمای مشتری (اختیاری)
+                      <input
+                        maxLength={300}
+                        value={f.hint}
+                        placeholder="توضیح کوتاه برای انتخاب"
+                        onChange={(e) => modify(i, { hint: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <OptionList
+                    shared={!!quantity && settings.tiered}
+                    settings={settings}
+                    field={f.name.trim()}
+                    enable={() => switchMode(true)}
+                    title={f.name || "ویژگی " + fa(i + 1)}
+                    values={f.values}
+                    change={(values, rename) =>
+                      changeOptions(i, values, rename)
+                    }
+                  />
+                </div>
+              ))}
+              {options.length > 0 && (
+                <div className="field-more">
+                  {options.length < MAX_FIELDS && (
+                    <button type="button" className="plain" onClick={addField}>
+                      <Plus />
+                      افزودن ویژگی بعدی
+                    </button>
+                  )}
+                  <span role="status">
+                    {options.length === MAX_FIELDS
+                      ? "به سقف ویژگی‌ها رسیدید. "
+                      : ""}
+                    {fa(options.length)} از {fa(MAX_FIELDS)} ویژگی
+                  </span>
+                </div>
+              )}
+              {options.length > 0 && (
+                <div className="field-preview">
+                  <strong>
+                    <Eye /> پیش‌نمایش گزینه‌ها
+                  </strong>
+                  {options.map((f, i) => (
+                    <div key={i}>
+                      <b>{f.name || "ویژگی " + fa(i + 1)}</b>
+                      <small>{f.hint}</small>
+                      {f.display === "select" ? (
+                        <select aria-label={"پیش‌نمایش " + f.name}>
+                          {f.values.map((v, n) => (
+                            <option key={n}>{v}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="preview-options">
+                          {f.values.map((v, n) => (
+                            <span key={n}>{v}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(fields.length > 0 || dirty || rows.length > 1) && (
+                <div className="bar generate">
+                  <strong aria-live="polite">
+                    {count > 2000 ? "بیش از ۲٬۰۰۰" : fa(count)} ترکیب ممکن
+                  </strong>
+                  {formula ? (
+                    <small>ترکیب‌ها به‌صورت خودکار ساخته می‌شوند.</small>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={generate}
+                    >
+                      <Grid2x2 />
+                      ساخت ترکیب‌ها
+                    </button>
+                  )}
+                </div>
+              )}
+              {autoError && <p role="alert">{autoError}</p>}
+              {buildError ? (
+                <p role="alert">{buildError}</p>
+              ) : (
+                dirty && (
+                  <small>
+                    پس از ساخت، قیمت ترکیب‌های یکسان حفظ می‌شود. قیمت ترکیب‌های
+                    جدید را در مرحله بعد وارد کنید.
+                  </small>
+                )
+              )}
+            </div>
+            <PriceEditor
+              slug={initial.slug}
+              settings={settings}
+              fields={cleanFields}
+              result={preview}
+              onMode={switchMode}
+              numbered
+            />
+            {!dirty && !autoError && (
+              <Rates
+                key={batch + ":" + shape(fields)}
+                formula={formula}
+                rows={preview.rows}
+                setRows={changeRates}
+                fields={formula ? cleanFields : fields}
+              />
+            )}
+          </>
+        )}
+      </div>
       {mode !== "view" && (
         <div className="panel save-product">
           <div className="actions">

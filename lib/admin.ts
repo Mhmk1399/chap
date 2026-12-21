@@ -4,6 +4,8 @@ import {
   checkPayment,
   updateShipment,
 } from "./admin-commerce";
+import { journeySmsConfigured } from "./gateways";
+import { parseSteps } from "./journey-store";
 import { forCalculation, forStorage, runNumber } from "./product-runs";
 import { quantityField } from "./print-quantity";
 import { shippingConfig, saveShipping } from "./checkout";
@@ -196,6 +198,8 @@ export function parseProduct(
   if (p.active && !variants.some((v) => v.active))
     throw new Problem("برای نمایش محصول حداقل یک ترکیب فعال لازم است.");
   return {
+    steps:
+      p.steps === undefined ? (previous?.steps ?? []) : parseSteps(p.steps),
     pricing: priceRows(
       formula,
       definitions ?? fieldsFor({ variants }),
@@ -235,7 +239,7 @@ export async function overview(me: Viewer) {
     seeProducts || seePrices
       ? Products.find(
           {},
-          "-_id slug title description category images pricing printRuns fields variants active revision",
+          "-_id slug title description category images pricing printRuns fields variants active revision steps",
         )
           .sort({ _id: 1 })
           .lean()
@@ -260,6 +264,7 @@ export async function overview(me: Viewer) {
   ]);
   return {
     me,
+    journeySmsReady: journeySmsConfigured(),
     payments,
     shipments,
     shipping,
@@ -282,7 +287,13 @@ export async function overview(me: Viewer) {
     products: products.map(forStorage).map((product) => ({
       ...product,
       ...(!seeProducts
-        ? { category: "", description: "", active: false, images: [] }
+        ? {
+            category: "",
+            description: "",
+            active: false,
+            images: [],
+            steps: [],
+          }
         : {}),
       ...(!seePrices ? { pricing: undefined } : {}),
       variants: seePrices

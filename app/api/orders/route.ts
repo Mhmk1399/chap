@@ -1,3 +1,4 @@
+import { visibleJourneys } from "@/lib/journey";
 import { checkout, endpoint, input, Problem } from "@/lib/shop";
 import { checkoutOptions } from "@/lib/checkout";
 import { guestOwner } from "@/lib/guest";
@@ -15,13 +16,14 @@ export function GET(req: Request) {
       owner &&
       (await Order.findOne(
         { number, owner },
-        "status delivery total billing.official invoiceIssuedAt",
+        "status delivery total journeys billing.official invoiceIssuedAt",
       ).lean());
     if (!order) throw new Problem("این سفارش در دسترس نیست.", 404);
     const paid = await Payment.exists({ order: order._id, status: "paid" });
     return {
       number,
       total: order.total,
+      journeys: visibleJourneys(order.journeys),
       official: order.billing?.official,
       invoiceIssuedAt: order.invoiceIssuedAt,
       cancelled: order.status === "cancelled",

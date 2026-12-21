@@ -1,3 +1,5 @@
+import { roleName, type Journey } from "@/lib/journey";
+import { OrderJourney } from "@/components/order-journey";
 import { BillingForm } from "./billing";
 import { BillingInfo, InvoiceLink } from "@/components/billing";
 import type { Billing } from "@/lib/types";
@@ -11,6 +13,7 @@ import type { Cart, Address, Account, Delivery } from "@/lib/types";
 import s from "./checkout.module.css";
 
 type Invoice = Cart & {
+  journeys?: Journey[];
   billing: Billing;
   address?: Address;
   customer: { name: string; phone: string };
@@ -20,6 +23,7 @@ type Invoice = Cart & {
 };
 type Config = { payment: boolean; methods: (Delivery & { id: string })[] };
 type Receipt = {
+  journeys?: Journey[];
   official?: boolean;
   invoiceIssuedAt?: string;
   cancelled?: boolean;
@@ -120,6 +124,25 @@ export function Result({
           !error && "در حال بررسی سفارش…"
         )}
         {error && <p role="alert">{error}</p>}
+        {!!result?.journeys?.length && !account && (
+          <p>برای ادامه مراحل، لینک این صفحه را در همین مرورگر نگه دارید.</p>
+        )}
+        {result?.journeys?.map((j) => (
+          <OrderJourney
+            key={j.sku}
+            number={number}
+            journey={j}
+            actor="customer"
+            cancelled={result.cancelled}
+            refresh={async () =>
+              set(
+                await api<Receipt>(
+                  "orders?number=" + encodeURIComponent(number),
+                ),
+              )
+            }
+          />
+        ))}
         {account && <Link href="/account?view=shop">مشاهده سفارش‌های من</Link>}
         <Link href="/#catalog">بازگشت به فروشگاه</Link>
       </section>
@@ -414,6 +437,25 @@ export function Checkout({
                       .join(" · ")}
                   </p>
                   <small>{fa(item.days)} روز کاری برای چاپ</small>
+                  {invoice.journeys
+                    ?.filter((j) => j.sku === item.sku)
+                    .map((j) => (
+                      <section key={j.sku}>
+                        <b>مراحل بعد از ثبت سفارش</b>
+                        <ol>
+                          {j.steps.map((step, i) => (
+                            <li key={i}>
+                              {step.title} · {roleName[step.actor]}
+                              {step.actor === "customer"
+                                ? " با تأیید مدیر"
+                                : step.customerApproval
+                                  ? " با تأیید مشتری"
+                                  : ""}
+                            </li>
+                          ))}
+                        </ol>
+                      </section>
+                    ))}
                   {item.files?.map((f) => (
                     <p key={f.id}>
                       {f.side === "front" ? "روی کار" : "پشت کار"} · {f.name}

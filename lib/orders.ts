@@ -1,3 +1,5 @@
+import { visibleJourneys } from "@/lib/journey";
+import { notifyTurn } from "./journey-notifications";
 import { Cart, editable, type CheckoutClaim } from "@/models/cart";
 import { Order, type OrderRecord } from "@/models/order";
 import { Payment } from "@/models/payment";
@@ -14,7 +16,7 @@ async function finish(
   claim: CheckoutClaim,
 ) {
   const filter = { _id: id, owner, number: claim.number };
-  await Order.updateOne(
+  const inserted = await Order.updateOne(
     filter,
     {
       $setOnInsert: {
@@ -29,6 +31,8 @@ async function finish(
     { upsert: true, runValidators: true, timestamps: false },
   );
   await Cart.deleteOne({ _id: id, owner, "checkout.number": claim.number });
+  if (inserted.upsertedCount && claim.journeys?.length)
+    await notifyTurn(claim.number, 0);
 }
 export async function recoverCheckout(owner?: string) {
   const pending = await Cart.find({
@@ -109,6 +113,7 @@ export async function orderHistory(owner?: string) {
       total,
       address,
       billing,
+      journeys,
       invoiceIssuedAt,
       delivery,
       review,
@@ -126,6 +131,7 @@ export async function orderHistory(owner?: string) {
         total,
         address,
         billing,
+        journeys: visibleJourneys(journeys),
         invoiceIssuedAt,
         delivery,
         review,

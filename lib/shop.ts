@@ -1,3 +1,5 @@
+import { visibleJourneys } from "@/lib/journey";
+import { snapshots } from "./journey-store";
 import { parseBilling } from "./billing";
 import { quantityField } from "./print-quantity";
 import { forCalculation } from "./product-runs";
@@ -174,9 +176,11 @@ export async function checkout(data: Record<string, unknown>) {
       ? undefined
       : addresses([data.address])[0];
   const billing = parseBilling(data.billing, contact.name);
+  const journeys = await snapshots(snapshot);
   const invoice = {
     customer: contact,
     billing,
+    journeys,
     address,
     items: snapshot,
     subtotal: total,
@@ -185,7 +189,8 @@ export async function checkout(data: Record<string, unknown>) {
   const fingerprint = createHash("sha256")
     .update(JSON.stringify([String(draft._id), draft.revision, invoice]))
     .digest("hex");
-  if (data.action === "preview") return { ...invoice, fingerprint };
+  if (data.action === "preview")
+    return { ...invoice, journeys: visibleJourneys(journeys), fingerprint };
   if (data.fingerprint !== fingerprint)
     throw new Problem(
       "پیش‌فاکتور تغییر کرده است. دوباره آن را بررسی کنید.",
@@ -195,6 +200,7 @@ export async function checkout(data: Record<string, unknown>) {
   return submitCart(draft, snapshot, {
     customer: contact,
     billing,
+    journeys,
     address,
     filesConfirmedAt: files.length ? new Date() : undefined,
     ...quote,

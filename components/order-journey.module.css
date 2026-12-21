@@ -1,0 +1,156 @@
+.path {
+  width: 100%;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: var(--white);
+}
+.head,
+.head strong,
+.path .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.head {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.head small,
+.head span {
+  color: var(--ocean);
+}
+.path progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--ocean);
+  margin: 14px 0;
+}
+.step {
+  padding: 12px;
+  border-radius: 12px;
+}
+.step[data-active="true"] {
+  background: var(--surface);
+  border: 1px solid var(--ice);
+}
+.step p {
+  white-space: pre-wrap;
+  font-size: 14px;
+}
+.path .step summary {
+  display: block;
+  cursor: pointer;
+  color: var(--ocean);
+  font-size: 13px;
+  padding: 8px 0;
+}
+.path .step details {
+  margin: 0;
+  border: none;
+}
+.path label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  margin: 12px 0;
+}
+.path :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  min-width: 0;
+  background: var(--white);
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--slate);
+  border-radius: 8px;
+  padding: 10px;
+}
+.path .check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--navy);
+}
+.attachment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface);
+  border-radius: 12px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+.attachment > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.attachment a {
+  color: var(--ocean);
+  text-decoration: underline;
+}
+.attachment img,
+.attachment iframe {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  max-height: 60vh;
+  object-fit: contain;
+}
+.attachment iframe {
+  height: 540px;
+}
+.path form small {
+  display: block;
+  color: var(--muted);
+  margin: 10px 0;
+  line-height: 2;
+}
+.path label {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.notice {
+  margin: 12px 0;
+  padding: 12px;
+  background: var(--surface);
+  border-inline-start: 4px solid var(--ocean);
+  border-radius: 8px;
+  font-size: 14px;
+}
+.notice p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+.path .buttons .secondary {
+  background: var(--white);
+  border: 1px solid var(--ocean);
+  border-radius: 10px;
+  color: var(--ocean);
+  padding: 10px 14px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+}
+.path .history summary {
+  display: block;
+  cursor: pointer;
+  font-weight: bold;
+  color: var(--ocean);
+  font-size: 14px;
+  padding: 12px 0;
+}

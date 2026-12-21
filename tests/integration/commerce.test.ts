@@ -1,3 +1,9 @@
+import { activeTurns } from "../../lib/journey-notifications";
+import { User, Role } from "../../models/user";
+import { journeyInput, journeyDownload } from "../../lib/journey-files";
+import { Artworks } from "../../models/artwork";
+import { Products } from "../../models/product";
+import { parseSteps, completeStep, snapshots } from "../../lib/journey-store";
 import { Heroes } from "../../models/hero";
 import { readPoster } from "../../lib/hero-store";
 import { readHero, saveHero } from "../../lib/hero-store";
@@ -124,10 +130,16 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   let expectedRials = 120000;
   let verified = false,
     requests = 0;
+  const sms: { mobiles: string[]; messageText: string; lineNumber: number }[] =
+    [];
   t.mock.method(
     globalThis,
     "fetch",
     async (url: string, options: RequestInit) => {
+      if (url === "https://api.sms.ir/v1/send/bulk") {
+        sms.push(JSON.parse(String(options.body)));
+        return Response.json({ status: 1 });
+      }
       assert.equal(JSON.parse(String(options.body)).amount, expectedRials);
       if (url.endsWith("request.json"))
         return Response.json({
@@ -361,4 +373,313 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   await changeOrder(pickup, 0, "ready");
   await updateShipment(pickup, 1, "delivered", "");
   assert.equal((await Order.findOne({ number: pickup }))?.status, "delivered");
+
+  const steps = parseSteps([
+    {
+      title: "متن چاپ",
+      actor: "customer",
+      fields: [{ kind: "text", label: "متن", required: true }],
+    },
+    { title: "بررسی متن", actor: "admin", fields: [] },
+  ]);
+  await Products.create({
+    slug: "card",
+    title: "کارت",
+    description: "نمونه",
+    category: "cards",
+    steps,
+    variants: [{ sku: "a", options: {}, price: 12000, days: 2 }],
+  });
+  const lineItems = [...items, { ...items[0], sku: "b" }];
+  const journeys = await snapshots(lineItems);
+  assert.equal(journeys.length, 2);
+  const orderNo = "CH-TEST-JOURNEY";
+  const basket = await Cart.create({ owner, items: lineItems });
+  await submitCart(basket, lineItems, {
+    ...claim,
+    number: orderNo,
+    journeys,
+    total: 24000,
+  });
+  await Products.updateOne({ slug: "card" }, { $set: { steps: [] } });
+  const customer = { actor: "customer" as const, owner };
+  const manager = { actor: "admin" as const };
+  const body = { number: orderNo, sku: "a", index: 0, answers: ["چاپ نمونه"] };
+  async function reviewBody(number: string, index: number, round = 0) {
+    const journey = (await orderHistory(owner)).find(
+      (o) => o.number === number,
+    )!.journeys![0];
+    const step = journey.steps[index];
+    assert.ok(step.submittedAt && !step.completedAt);
+    return {
+      number,
+      index,
+      sku: journey.sku,
+      round,
+      submittedAt: step.submittedAt,
+      decision: "approve",
+    };
+  }
+  const next = { ...body, index: 1, answers: [] };
+  await assert.rejects(completeStep(body, { ...customer, owner: "other" }));
+  await assert.rejects(completeStep(body, manager));
+  await assert.rejects(completeStep(next, manager));
+  await assert.rejects(completeStep({ ...body, answers: [""] }, customer));
+  const results = await Promise.allSettled([
+    completeStep(body, customer),
+    completeStep(body, customer),
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  await assert.rejects(completeStep(next, customer));
+  await assert.rejects(completeStep(next, manager));
+  const pendingApproval = await reviewBody(orderNo, 0);
+  await assert.rejects(completeStep(pendingApproval, customer));
+  await assert.rejects(
+    completeStep({ ...pendingApproval, answers: ["changed"] }, manager),
+  );
+  await assert.rejects(
+    completeStep(
+      { ...pendingApproval, decision: "reject", reason: " " },
+      manager,
+    ),
+  );
+  await completeStep(
+    { ...pendingApproval, decision: "reject", reason: "اصلاح متن" },
+    manager,
+  );
+  await completeStep({ ...body, round: 1 }, customer);
+  await assert.rejects(completeStep(pendingApproval, manager));
+  await completeStep(await reviewBody(orderNo, 0, 1), manager);
+  await completeStep({ ...next, round: 1 }, manager);
+  const saved = (await orderHistory(owner)).find(
+    (o) => o.number === orderNo,
+  )!.journeys!;
+  assert.deepEqual(saved[0].steps[0].answers, body.answers);
+  assert.ok(saved[0].steps[1].completedAt);
+  assert.ok(!saved[1].steps[0].completedAt);
+  assert.ok(await changeOrder(orderNo, 5, "cancelled"));
+  await assert.rejects(completeStep({ ...body, sku: "b" }, customer));
+
+  const fileOrder = "CH-FILE";
+  const fileSteps = parseSteps(
+    ["customer", "admin"].map((actor) => ({
+      actor,
+      customerApproval: actor === "admin",
+      title: "ارسال فایل",
+      fields: [
+        { label: "طرح", kind: "file", required: true },
+        { label: "پیوست", kind: "file", required: false },
+      ],
+    })),
+  );
+  const fileCart = await Cart.create({ owner, items });
+  await submitCart(fileCart, items, {
+    ...claim,
+    number: fileOrder,
+    journeys: [{ title: "کارت", sku: "a", steps: fileSteps }],
+  });
+  const payload = { number: fileOrder, sku: "a", index: 0, answers: ["", ""] };
+  await assert.rejects(completeStep(payload, customer));
+  await assert.rejects(
+    completeStep({ ...payload, answers: ["fake", ""] }, customer),
+  );
+  await assert.rejects(
+    completeStep(
+      payload,
+      customer,
+      new Map([[0, new File(["bad"], "bad.png", { type: "image/png" })]]),
+    ),
+  );
+  const uploadForm = new FormData();
+  uploadForm.set("data", JSON.stringify(payload));
+  uploadForm.set("0", new Blob([raw], { type: "image/png" }), "طرح.png");
+  const { data: formData, uploads } = await journeyInput(
+    new Request("http://localhost/api/journey", {
+      method: "POST",
+      headers: { "X-Journey-Form": "1" },
+      body: uploadForm,
+    }),
+  );
+  const before = await Artworks.countDocuments({ owner });
+  const race = await Promise.allSettled([
+    completeStep(formData, customer, uploads),
+    completeStep(formData, customer, uploads),
+  ]);
+  assert.equal(race.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(await Artworks.countDocuments({ owner }), before + 1);
+  await completeStep(await reviewBody(fileOrder, 0), manager);
+  await completeStep(
+    { ...payload, index: 1 },
+    manager,
+    new Map([[0, new File([bytes], "proof.pdf", { type: "application/pdf" })]]),
+  );
+  const reviewFile = await reviewBody(fileOrder, 1);
+  await assert.rejects(completeStep(reviewFile, manager));
+  assert.ok((await activeTurns(customer)).some((t) => t.number === fileOrder));
+  await completeStep(
+    { ...reviewFile, decision: "reject", reason: "ویرایش فایل" },
+    customer,
+  );
+  await completeStep(
+    { ...payload, index: 1, round: 1 },
+    manager,
+    new Map([[0, new File([bytes], "proof.pdf", { type: "application/pdf" })]]),
+  );
+  await assert.rejects(completeStep({ ...reviewFile, round: 1 }, customer));
+  await completeStep(await reviewBody(fileOrder, 1, 1), customer);
+  const stored = (await orderHistory(owner)).find(
+    (o) => o.number === fileOrder,
+  )!.journeys![0].steps;
+  for (const [index, entry] of stored.entries()) {
+    const attachment = entry.files![0];
+    const request = new Request(
+      "http://localhost/api/journey?number=" +
+        fileOrder +
+        "&file=" +
+        attachment.id,
+    );
+    await assert.rejects(
+      journeyDownload(request, { actor: "customer", owner: "wrong" }),
+    );
+    const viewer = index === 0 ? manager : customer;
+    const result = await journeyDownload(request, viewer);
+    assert.match(result.headers.get("content-disposition")!, /^attachment/);
+    assert.deepEqual(
+      Buffer.from(await result.arrayBuffer()),
+      index === 0 ? raw : bytes,
+    );
+    const preview = await journeyDownload(
+      new Request(request.url + "&preview=1"),
+      viewer,
+    );
+    assert.match(preview.headers.get("content-disposition")!, /^inline/);
+    assert.equal(
+      preview.headers.get("content-type"),
+      index === 0 ? "image/png" : "application/pdf",
+    );
+  }
+
+  Object.assign(process.env, {
+    SMSIR_API_KEY: "test-only",
+    SMSIR_LINE_NUMBER: "300000000000",
+  });
+  await Role.collection.insertOne({
+    key: "operator",
+    permissions: { orders: "write" },
+  });
+  await User.collection.insertMany([
+    { role: "superadmin", phone: "09111111111", active: true },
+    {
+      role: "admin",
+      permissions: { orders: "read" },
+      phone: "09222222222",
+      active: true,
+    },
+    { role: "operator", phone: "09333333333", active: true },
+    {
+      role: "admin",
+      permissions: { orders: "write" },
+      phone: "09444444444",
+      active: false,
+    },
+  ]);
+  const proofNumber = "CH-REVIEW";
+  const proofSteps = parseSteps([
+    {
+      title: "طرح",
+      smsEnabled: true,
+      smsText: "{order} {product} {step} {round}",
+      actor: "admin",
+      fields: [{ kind: "file", label: "طرح چاپ", required: true }],
+    },
+    {
+      title: "تأیید طرح",
+      actor: "customer",
+      rejectTo: 0,
+      fields: [],
+      smsEnabled: true,
+      smsText: "نوبت شما {step}",
+      smsRequest: "بررسی {order} {step}",
+      smsApproved: "تأیید {step} {round}",
+      smsRejected: "رد {step} {reason}",
+    },
+    { title: "چاپ", actor: "admin", fields: [] },
+  ]);
+  await submitCart(await Cart.create({ owner, items }), items, {
+    ...claim,
+    number: proofNumber,
+    journeys: [{ title: "کارت", sku: "a", steps: proofSteps }],
+  });
+  assert.equal(sms.length, 1);
+  assert.deepEqual(sms[0].mobiles.sort(), ["09111111111", "09333333333"]);
+  assert.equal(sms[0].messageText, "CH-REVIEW کارت طرح 1");
+  assert.equal(sms[0].lineNumber, 300000000000);
+  assert.ok((await activeTurns(manager)).some((t) => t.number === proofNumber));
+  const proof = { number: proofNumber, sku: "a", index: 0, answers: [""] };
+  const check = {
+    number: proofNumber,
+    sku: "a",
+    index: 1,
+    answers: [],
+    decision: "approve",
+  };
+  const reject = { ...check, decision: "reject", reason: "رنگ را اصلاح کنید" };
+  await completeStep(proof, manager, uploads);
+  assert.deepEqual(sms[1].mobiles, [claim.customer.phone]);
+  assert.equal(sms[1].messageText, "نوبت شما تأیید طرح");
+  assert.ok(
+    (await activeTurns(customer)).some((t) => t.number === proofNumber),
+  );
+  assert.deepEqual(await activeTurns({ ...customer, owner: "other" }), []);
+  await assert.rejects(
+    completeStep({ ...check, decision: undefined }, customer),
+  );
+  await assert.rejects(completeStep({ ...reject, reason: " " }, customer));
+  await assert.rejects(completeStep(reject, manager));
+  await completeStep(reject, customer);
+  assert.equal(sms.length, 3);
+  assert.equal(sms[2].messageText, "رد تأیید طرح رنگ را اصلاح کنید");
+  assert.deepEqual(sms[2].mobiles.sort(), sms[0].mobiles);
+  assert.ok(
+    (await activeTurns(manager)).find((t) => t.number === proofNumber)
+      ?.returned,
+  );
+  const getProof = async () =>
+    (await orderHistory(owner)).find((o) => o.number === proofNumber)!
+      .journeys![0];
+  const returned = await getProof();
+  assert.equal(returned.history![0].reason, reject.reason);
+  assert.equal(returned.steps[0].completedAt, undefined);
+  assert.equal(returned.steps[0].files, undefined);
+  const oldId = returned.history![0].entries[0].files![0].id;
+  const oldReq = new Request(
+    "http://localhost/api/journey?number=" + proofNumber + "&file=" + oldId,
+  );
+  assert.deepEqual(
+    Buffer.from(await (await journeyDownload(oldReq, customer)).arrayBuffer()),
+    raw,
+  );
+  await assert.rejects(
+    journeyDownload(oldReq, { actor: "customer", owner: "other" }),
+  );
+  await assert.rejects(completeStep({ ...proof, round: 1 }, manager));
+  await completeStep({ ...proof, round: 1 }, manager, uploads);
+  assert.notEqual((await getProof()).steps[0].files![0].id, oldId);
+  await assert.rejects(completeStep(check, customer));
+  await completeStep({ ...reject, round: 1 }, customer);
+  await completeStep({ ...proof, round: 2 }, manager, uploads);
+  await completeStep({ ...check, round: 2 }, customer);
+  assert.equal(sms.length, 7);
+  assert.deepEqual(sms[6].mobiles.sort(), sms[0].mobiles);
+  assert.equal(sms[6].messageText, "بررسی CH-REVIEW تأیید طرح");
+  await completeStep(await reviewBody(proofNumber, 1, 2), manager);
+  assert.equal(sms.length, 8);
+  assert.equal(sms[7].messageText, "تأیید تأیید طرح 3");
+  assert.deepEqual(sms[7].mobiles, [claim.customer.phone]);
+  assert.ok(!("smsApproved" in (await getProof()).steps[1]));
+  assert.equal((await getProof()).history?.length, 2);
+  assert.equal(
+    (await getProof()).steps.findIndex((s) => !s.completedAt),
+    2,
+  );
 });
