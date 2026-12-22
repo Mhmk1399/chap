@@ -1,3 +1,8 @@
+import {
+  advanceProduction,
+  parseProduction,
+  productionSnapshot,
+} from "../../lib/production";
 import { activeTurns } from "../../lib/journey-notifications";
 import { User, Role } from "../../models/user";
 import { journeyInput, journeyDownload } from "../../lib/journey-files";
@@ -682,4 +687,51 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
     (await getProof()).steps.findIndex((s) => !s.completedAt),
     2,
   );
+
+  assert.throws(() => parseProduction([{ title: " ", description: "" }]));
+  const plan = parseProduction([
+    { title: "چاپ", description: "بررسی رنگ" },
+    { title: "برش", description: "کنترل ابعاد" },
+  ]);
+  await Products.updateOne(
+    { slug: "card" },
+    { $set: { productionSteps: plan } },
+  );
+  const production = await productionSnapshot(lineItems);
+  assert.equal(production.length, 2);
+  const workNumber = "CH-PRODUCTION";
+  await submitCart(await Cart.create({ owner, items: lineItems }), lineItems, {
+    ...claim,
+    number: workNumber,
+    production,
+    total: 24000,
+  });
+  await Products.updateOne({ slug: "card" }, { $set: { productionSteps: [] } });
+  const work = { number: workNumber, sku: "a", index: 0, note: "تست رنگ" };
+  await assert.rejects(advanceProduction({ ...work, index: 1 }, "مدیر"));
+  const concurrent = await Promise.allSettled([
+    advanceProduction(work, "مدیر"),
+    advanceProduction(work, "مدیر"),
+  ]);
+  assert.equal(concurrent.filter((x) => x.status === "fulfilled").length, 1);
+  const progress = (await orderHistory(owner)).find(
+    (o) => o.number === workNumber,
+  )?.productionProgress;
+  assert.deepEqual(progress?.[0], {
+    sku: "a",
+    steps: [
+      { title: "چاپ", done: true },
+      { title: "برش", done: false },
+    ],
+  });
+  assert.equal(progress?.[1].steps[0].done, false);
+  await advanceProduction({ ...work, index: 1, note: "" }, "مدیر");
+  const storedJobs = (await Order.findOne({ number: workNumber }).lean())!
+    .production!;
+  assert.equal(storedJobs[0].steps[0].description, "بررسی رنگ");
+  assert.equal(storedJobs[0].steps[0].note, work.note);
+  assert.ok(storedJobs[0].steps.every((s) => s.completedAt));
+  assert.ok(!storedJobs[1].steps[0].completedAt);
+  assert.ok(await changeOrder(workNumber, 2, "cancelled"));
+  await assert.rejects(advanceProduction({ ...work, sku: "b" }, "مدیر"));
 });

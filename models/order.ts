@@ -1,5 +1,6 @@
 import { Schema, model, models, type Model, type Types } from "mongoose";
 import { statuses } from "@/lib/admin-types";
+import { productionJob } from "./production";
 import { journeySchema } from "./journey";
 import { billingSchema } from "./billing";
 import type { Billing } from "@/lib/types";
@@ -16,6 +17,7 @@ export type OrderRecord = {
   address?: Address;
   delivery?: Delivery;
   billing?: Billing;
+  production?: import("@/lib/types").ProductionJob[];
   journeys?: import("@/lib/journey").Journey[];
   invoiceIssuedAt?: Date;
   invoicePdf?: Buffer;
@@ -36,6 +38,7 @@ const schema = new Schema<OrderRecord>(
     address: addressSchema,
     delivery: deliverySchema,
     billing: billingSchema,
+    production: { type: [productionJob], default: undefined },
     journeys: { type: [journeySchema], default: undefined },
     invoiceIssuedAt: Date,
     invoicePdf: { type: Buffer, select: false },
@@ -65,7 +68,7 @@ schema.index({ status: 1, submittedAt: -1 });
 if (
   process.env.NODE_ENV === "development" &&
   models.Order &&
-  !models.Order.schema.path("journeys.steps.smsRejected")
+  !models.Order.schema.path("production")
 )
   models.Order.db.deleteModel("Order");
 export const Order =

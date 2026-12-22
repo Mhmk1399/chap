@@ -1,4 +1,5 @@
 import { Schema, model, models, type Model } from "mongoose";
+import { productionStep } from "./production";
 import { stepSchema } from "./journey";
 import type { Product } from "@/lib/types";
 import { required, integer, variant } from "./line-item";
@@ -20,6 +21,7 @@ const productSchema = new Schema<Listing>(
   {
     slug: { ...required, unique: true },
     title: required,
+    productionSteps: { type: [productionStep], default: undefined },
     steps: { type: [stepSchema], default: undefined },
     description: required,
     category: required,
@@ -108,7 +110,7 @@ productSchema
 if (
   process.env.NODE_ENV === "development" &&
   models.Product &&
-  !models.Product.schema.path("steps.smsRejected")
+  !models.Product.schema.path("productionSteps")
 )
   models.Product.db.deleteModel("Product");
 export const Products =

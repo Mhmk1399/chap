@@ -5,6 +5,7 @@ import {
   updateShipment,
 } from "./admin-commerce";
 import { journeySmsConfigured } from "./gateways";
+import { parseProduction } from "./production";
 import { parseSteps } from "./journey-store";
 import { forCalculation, forStorage, runNumber } from "./product-runs";
 import { quantityField } from "./print-quantity";
@@ -198,6 +199,10 @@ export function parseProduct(
   if (p.active && !variants.some((v) => v.active))
     throw new Problem("برای نمایش محصول حداقل یک ترکیب فعال لازم است.");
   return {
+    productionSteps:
+      p.productionSteps === undefined
+        ? (previous?.productionSteps ?? [])
+        : parseProduction(p.productionSteps),
     steps:
       p.steps === undefined ? (previous?.steps ?? []) : parseSteps(p.steps),
     pricing: priceRows(
@@ -239,7 +244,7 @@ export async function overview(me: Viewer) {
     seeProducts || seePrices
       ? Products.find(
           {},
-          "-_id slug title description category images pricing printRuns fields variants active revision steps",
+          "-_id slug title description category images pricing printRuns fields variants active revision steps productionSteps",
         )
           .sort({ _id: 1 })
           .lean()
@@ -293,6 +298,7 @@ export async function overview(me: Viewer) {
             active: false,
             images: [],
             steps: [],
+            productionSteps: [],
           }
         : {}),
       ...(!seePrices ? { pricing: undefined } : {}),

@@ -4,6 +4,8 @@ import { TurnNotices } from "@/components/turn-notices";
 import { needsAction } from "@/lib/journey";
 import { HeroEditor } from "./hero-editor";
 import { ImageIcon } from "lucide-react";
+import { ProductionBoard } from "./production";
+import { Factory } from "lucide-react";
 import { SellerEditor } from "./seller-editor";
 import { FileText } from "lucide-react";
 import { AdminInvoice } from "./invoice";
@@ -65,6 +67,7 @@ const sections = {
   shipments: ["ارسال‌ها", Truck],
   shipping: ["روش‌های ارسال", Route],
   hero: ["اسلایدر صفحه اصلی", ImageIcon],
+  production: ["تولید", Factory],
   seller: ["تنظیمات فاکتور", FileText],
   users: ["کاربران و دسترسی‌ها", UsersRound],
 } as const;
@@ -206,6 +209,8 @@ export default function Admin() {
   const { products, categories, orders } = data;
   const { me } = data;
   const allowed: Section[] = panelSections(me);
+  if (allowed.includes("orders"))
+    allowed.splice(allowed.indexOf("orders") + 1, 0, "production");
   if (me.owner) allowed.push("hero", "seller");
   const tab = allowed.includes(currentTab) ? currentTab : allowed[0];
   const editProduct = me.permissions.products === "write";
@@ -450,6 +455,13 @@ export default function Admin() {
               data={data}
               save={request}
               initial={filter}
+            />
+          )}
+          {tab === "production" && (
+            <ProductionBoard
+              orders={orders}
+              writable={editOrder}
+              refresh={request}
             />
           )}
           {tab === "orders" && (

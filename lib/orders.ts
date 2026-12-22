@@ -113,6 +113,7 @@ export async function orderHistory(owner?: string) {
       total,
       address,
       billing,
+      production,
       journeys,
       invoiceIssuedAt,
       delivery,
@@ -140,11 +141,18 @@ export async function orderHistory(owner?: string) {
         tracking: parcel?.tracking,
         ...(owner
           ? {
+              productionProgress: production?.map(({ sku, steps }) => ({
+                sku,
+                steps: steps.map(({ title, completedAt }) => ({
+                  title,
+                  done: Boolean(completedAt),
+                })),
+              })),
               payments: attempts.get(String(_id)) ?? [],
               shippedAt: parcel?.shippedAt,
               deliveredAt: parcel?.deliveredAt,
             }
-          : { customer, revision }),
+          : { customer, revision, production }),
       };
     },
   );

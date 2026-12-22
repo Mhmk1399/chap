@@ -1,4 +1,5 @@
 "use client";
+import { ProductionProgress } from "./production-progress";
 import { OrderJourney } from "@/components/order-journey";
 import { TurnNotices } from "@/components/turn-notices";
 import { needsAction } from "@/lib/journey";
@@ -798,6 +799,12 @@ function History({
                     refresh={refresh}
                   />
                 ))}
+              <ProductionProgress
+                steps={
+                  o.productionProgress?.find((job) => job.sku === i.sku)?.steps
+                }
+                status={o.status}
+              />
               {i.files?.map((file) => (
                 <FileLink key={file.id} file={file} />
               ))}

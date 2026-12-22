@@ -12,7 +12,17 @@ export type Variant = {
   price: number; // total for the entire print run in toman
   days: number;
 };
+export type ProductionStep = { title: string; description: string };
+export type ProductionJob = {
+  sku: string;
+  steps: (ProductionStep & {
+    completedAt?: string;
+    note?: string;
+    by?: string;
+  })[];
+};
 export type Product = {
+  productionSteps?: ProductionStep[];
   steps?: import("./journey").Step[];
   runPrices?: { value: string; base: number }[];
   printRuns?: {
@@ -90,6 +100,10 @@ export type Billing = {
   address?: string;
 };
 export type CustomerOrder = {
+  productionProgress?: {
+    sku: string;
+    steps: { title: string; done: boolean }[];
+  }[];
   journeys?: import("./journey").Journey[];
   billing?: Billing;
   invoiceIssuedAt?: string;

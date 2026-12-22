@@ -1,4 +1,5 @@
 import { visibleJourneys } from "@/lib/journey";
+import { productionSnapshot } from "./production";
 import { snapshots } from "./journey-store";
 import { parseBilling } from "./billing";
 import { quantityField } from "./print-quantity";
@@ -176,7 +177,10 @@ export async function checkout(data: Record<string, unknown>) {
       ? undefined
       : addresses([data.address])[0];
   const billing = parseBilling(data.billing, contact.name);
-  const journeys = await snapshots(snapshot);
+  const [journeys, production] = await Promise.all([
+    snapshots(snapshot),
+    productionSnapshot(snapshot),
+  ]);
   const invoice = {
     customer: contact,
     billing,
@@ -187,7 +191,9 @@ export async function checkout(data: Record<string, unknown>) {
     ...quote,
   };
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify([String(draft._id), draft.revision, invoice]))
+    .update(
+      JSON.stringify([String(draft._id), draft.revision, invoice, production]),
+    )
     .digest("hex");
   if (data.action === "preview")
     return { ...invoice, journeys: visibleJourneys(journeys), fingerprint };
@@ -202,6 +208,7 @@ export async function checkout(data: Record<string, unknown>) {
     billing,
     journeys,
     address,
+    production,
     filesConfirmedAt: files.length ? new Date() : undefined,
     ...quote,
     number,

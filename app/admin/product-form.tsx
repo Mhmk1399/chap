@@ -1,4 +1,5 @@
 "use client";
+import { ProductionEditor } from "./production";
 import { JourneyEditor } from "./journey-editor";
 import { quantityField } from "@/lib/print-quantity";
 import { forCalculation, forStorage } from "@/lib/product-runs";
@@ -80,7 +81,10 @@ export function ProductForm({
 }: Props) {
   const initial = forCalculation(stored);
   const [steps, setSteps] = useState(initial.steps ?? []);
-  const [journey, showJourney] = useState(false);
+  const [tab, chooseTab] = useState("main");
+  const [productionSteps, setProduction] = useState(
+    initial.productionSteps ?? [],
+  );
   const [images, setImages] = useState(initial.images ?? []);
   const [uploading, setUploading] = useState(false);
   const savedFields = fieldsFor(initial);
@@ -315,7 +319,7 @@ export function ProductForm({
         const hidden = el.closest("[data-tab][hidden]");
         if (hidden) {
           e.preventDefault();
-          showJourney(hidden.getAttribute("data-tab") === "journey");
+          chooseTab(hidden.getAttribute("data-tab") ?? "main");
           requestAnimationFrame(() => el.focus());
         }
       }}
@@ -327,6 +331,7 @@ export function ProductForm({
         const product = {
           ...initial,
           steps,
+          productionSteps,
           images,
           title: read("title"),
           category: read("category"),
@@ -385,25 +390,31 @@ export function ProductForm({
         }
       }}
     >
-      <div className="actions">
-        <button
-          type="button"
-          aria-pressed={!journey}
-          className={!journey ? "primary" : ""}
-          onClick={() => showJourney(false)}
-        >
-          محصول و قیمت‌گذاری
-        </button>
-        <button
-          type="button"
-          aria-pressed={journey}
-          className={journey ? "primary" : ""}
-          onClick={() => showJourney(true)}
-        >
-          مراحل سفارش ({fa(steps.length)})
-        </button>
+      <div className="actions" style={{ flexWrap: "wrap" }}>
+        {[
+          ["main", "محصول و قیمت‌گذاری"],
+          ["journey", "مراحل سفارش (" + fa(steps.length) + ")"],
+          ["production", "مراحل تولید (" + fa(productionSteps.length) + ")"],
+        ].map(([key, title]) => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={tab === key}
+            className={tab === key ? "primary" : ""}
+            onClick={() => chooseTab(key)}
+          >
+            {title}
+          </button>
+        ))}
       </div>
-      <div data-tab="journey" hidden={!journey}>
+      <div data-tab="production" hidden={tab !== "production"}>
+        <ProductionEditor
+          steps={productionSteps}
+          set={setProduction}
+          disabled={mode === "view"}
+        />
+      </div>
+      <div data-tab="journey" hidden={tab !== "journey"}>
         <JourneyEditor
           smsReady={smsReady}
           steps={steps}
@@ -411,7 +422,7 @@ export function ProductForm({
           disabled={mode === "view"}
         />
       </div>
-      <div data-tab="main" hidden={journey}>
+      <div data-tab="main" hidden={tab !== "main"}>
         <div className="panel">
           <div className="bar">
             <h2>

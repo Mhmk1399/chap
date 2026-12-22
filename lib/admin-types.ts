@@ -11,6 +11,7 @@ export const statuses = {
 export type AdminProduct = Product & { active: boolean; revision?: number };
 export type Category = { id: string; title: string };
 export type AdminOrder = CustomerOrder & {
+  production?: import("./types").ProductionJob[];
   customer: { name: string; phone: string };
   revision: number;
 };
