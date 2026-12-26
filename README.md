@@ -9,17 +9,14 @@
 ```sh
 npm ci
 cp -n .env.example .env.local
-npm run seed
-npm run dev -- -H 127.0.0.1 -p 3000
+npm run dev
 ```
 
 [مشاهدهٔ فروشگاه](http://127.0.0.1:3000)
 
-روی این دستگاه، دیتای محلی در `.local/mongo` است. در صورت توقف دیتابیس، با همان باینری محلی و در ریشه پروژه دوباره اجرا کنید.
+با تنظیم پیش‌فرض `mongodb://127.0.0.1:27143/chap`، دستور `npm run dev` ابتدا MongoDB را از مسیر داده‌های `.local/mongo` و سپس Next.js را اجرا می‌کند. با `Ctrl+C` هر دو متوقف می‌شوند. برای بارگذاری داده‌های نمونه در دیتابیس تازه، پس از شروع برنامه در ترمینال دیگری `npm run seed` را اجرا کنید.
 
-```sh
-"$HOME/.cache/mongodb-binaries/mongod-x64-darwin-7.0.24" --dbpath "$PWD/.local/mongo" --bind_ip 127.0.0.1 --port 27143 --logpath "$PWD/.local/mongodb.log" --fork
-```
+برای تعیین مسیر فایل اجرایی MongoDB می‌توانید `MONGOD_BINARY` را در `.env.local` تنظیم کنید. در حالت پیش‌فرض ابتدا باینری کش‌شده روی این دستگاه و سپس `mongod` از PATH بررسی می‌شود. در صورت تغییر آدرس اتصال، اجرای دیتابیس به عهدهٔ شماست. گزارش MongoDB در `.local/mongodb.log` قرار می‌گیرد.
 
 ## مدل و API
 
