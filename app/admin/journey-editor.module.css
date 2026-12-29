@@ -63,3 +63,33 @@
   background: var(--white);
   font-size: 14px;
 }
+
+.editor .accordion {
+  padding: 0;
+  background: var(--white);
+}
+.editor .accordion > summary b {
+  line-height: 1.65;
+  font-size: 15px;
+}
+.editor .accordion > summary small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.editor .accordion > summary .number {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--navy);
+  font-weight: 700;
+}
+.editor .accordion[open] > summary .number {
+  background: var(--navy);
+  color: var(--white);
+}

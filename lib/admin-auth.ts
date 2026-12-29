@@ -10,6 +10,7 @@ import { User, Role } from "@/models/user";
 import { Problem } from "./http";
 import { matches } from "./password";
 import { owner, parsePermissions } from "./access";
+import { mergePermissions } from "./admin-types";
 import type { Viewer } from "./admin-types";
 
 const name = "chap_admin";
@@ -43,25 +44,29 @@ async function identity(subject: string, revision: number): Promise<Viewer> {
   if (user.role === "superadmin") {
     return {
       ...owner,
+      id: subject,
       roleName: "مدیر اصلی",
       username: user.username ?? user.phone!,
       name: user.name,
     };
   }
-  const role =
-    user.role === "admin"
-      ? null
-      : await Role.findOne({ key: user.role }).lean();
-  const permissions =
-    user.role === "admin" ? user.permissions : role?.permissions;
-  if (!permissions) expired();
+  const keys = [user.role, ...(user.extraRoles ?? [])];
+  const roles = await Role.find({ key: { $in: keys } }).lean();
+  const role = roles.find((r) => r.key === user.role);
+  if (user.role !== "admin" && !role) expired();
+  const grants = roles.map((r) => parsePermissions(r.permissions));
+  if (user.role === "admin") grants.push(parsePermissions(user.permissions));
   return {
     owner: false,
-    roleName: role?.name ?? "مدیر اختصاصی",
+    id: subject,
+    roleName: keys
+      .map((k) => roles.find((r) => r.key === k)?.name ?? "مدیر اختصاصی")
+      .join("، "),
+    extraRoles: roles.filter((r) => r.key !== user.role).map((r) => r.key),
     username: user.username ?? user.phone!,
     role: user.role,
     name: user.name,
-    permissions: parsePermissions(permissions),
+    permissions: mergePermissions(grants),
   };
 }
 

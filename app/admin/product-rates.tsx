@@ -1,5 +1,7 @@
 "use client";
-import { useRef, useState } from "react";
+import { quantityField } from "@/lib/print-quantity";
+import { parseRange } from "@/lib/run-range";
+import { useImperativeHandle, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { OptionField, Variant } from "@/lib/types";
 import { fa, money } from "@/components/store";
@@ -30,18 +32,37 @@ export const variant = (r: Rate): Variant => ({
 const pageSize = 20;
 
 export function Rates({
+  revealRef,
   rows,
   fields,
   setRows,
   formula = false,
   lockStatus = false,
 }: {
+  revealRef?: React.Ref<(index: number) => void>;
   formula?: boolean;
   lockStatus?: boolean;
   rows: Rate[];
   fields: OptionField[];
   setRows: (rows: Rate[]) => void;
 }) {
+  const run = quantityField(fields);
+
+  function computed(r: Rate) {
+    const band = run && parseRange(r.options[run.name] ?? "");
+    return (
+      <>
+        <small>
+          {band
+            ? r.flatFee
+              ? "میانگین هر عدد در ابتدای بازه"
+              : "هر عدد با گزینه‌ها"
+            : "قیمت محاسبه‌شده"}
+        </small>
+        <b>{r.price ? money(Number(r.price) / (band ? band.min : 1)) : "—"}</b>
+      </>
+    );
+  }
   const start = useRef<HTMLParagraphElement>(null);
   function flip(next: number) {
     go(next);
@@ -54,6 +75,15 @@ export function Rates({
   const [days, setDays] = useState("");
   const [status, setStatus] = useState("");
   const [feedback, notify] = useState("");
+  useImperativeHandle(
+    revealRef,
+    () => (index) => {
+      setFilter("");
+      search("");
+      go(Math.floor(index / pageSize));
+    },
+    [],
+  );
   const [field, value] = filter ? JSON.parse(filter) : [];
   const matching = rows
     .map((r, i) => ({ r, i }))
@@ -98,9 +128,15 @@ export function Rates({
     setStatus("");
   }
   return (
-    <div className="panel">
+    <div className="pricing-rates">
       <div className="bar">
-        <h2>{!lockStatus && <i>۵</i>}قیمت و زمان چاپ</h2>
+        <h2>
+          {formula
+            ? lockStatus
+              ? "زمان چاپ ترکیب‌ها"
+              : "زمان چاپ و وضعیت ترکیب‌ها"
+            : "قیمت و زمان چاپ"}
+        </h2>
         <span className="pill">
           {fa(active)} فعال از {fa(rows.length)} ترکیب
         </span>
@@ -142,8 +178,8 @@ export function Rates({
               ))}
             </select>
           </div>
-          <div className="bulk">
-            <strong>ویرایش گروهی</strong>
+          <details className="bulk">
+            <summary>ویرایش گروهی</summary>
             <small>
               فقط ردیف‌های فیلترشده در همه صفحه‌ها تغییر می‌کنند. موارد خالی
               بدون تغییر می‌مانند.
@@ -192,35 +228,33 @@ export function Rates({
               </button>
             </div>
             {feedback && <small role="status">{feedback}</small>}
-          </div>
+          </details>
         </>
       )}
-      <p ref={start}>
+      <p className="rate-info" ref={start}>
         {formula
           ? "قیمت‌ها از روی گزینه‌ها محاسبه می‌شوند."
           : "قیمت کل هر تیراژ را وارد کنید."}{" "}
-        ترکیب غیرفعال در فروشگاه نمایش داده نمی‌شود.
+        {!lockStatus && "ترکیب غیرفعال در فروشگاه نمایش داده نمی‌شود."}
       </p>
       {!matching.length && <p className="empty">ترکیبی پیدا نشد.</p>}
       {matching
         .slice(page * pageSize, (page + 1) * pageSize)
         .map(({ r, i }) => (
-          <div key={i} className="rate-line">
+          <div key={i} data-rate-index={i} className="rate-line">
             <div>
               <small>ردیف {fa(i + 1)}</small>
               <b>{Object.values(r.options).join(" · ") || "محصول ساده"}</b>
             </div>
             {formula ? (
-              <div className="computed">
-                <small>قیمت محاسبه‌شده</small>
-                <b>{r.price ? money(Number(r.price)) : "—"}</b>
-              </div>
+              <div className="computed">{computed(r)}</div>
             ) : (
               <label>
                 قیمت (تومان)
                 <input
                   inputMode="numeric"
                   dir="ltr"
+                  data-rate-input="price"
                   aria-label={"قیمت ردیف " + (i + 1)}
                   value={r.price}
                   onChange={(e) => patch(i, { price: e.target.value })}
@@ -232,6 +266,7 @@ export function Rates({
               <input
                 inputMode="numeric"
                 dir="ltr"
+                data-rate-input="days"
                 aria-label={"روز کاری ردیف " + (i + 1)}
                 value={r.days}
                 onChange={(e) => patch(i, { days: e.target.value })}

@@ -8,9 +8,11 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+import { parseRange, rangeTotal, rangeRate } from "@/lib/run-range";
 import type { OptionField, Variant } from "@/lib/types";
 import { fa, money } from "@/components/store";
 import {
+  quantityField,
   bestPrintRun,
   digitsOnly,
   comparePrintRuns,
@@ -201,6 +203,7 @@ export function PriceList({
   fields,
   rows,
   selected,
+  quantity,
   onPick,
   busy,
 }: {
@@ -208,16 +211,26 @@ export function PriceList({
   fields: OptionField[];
   rows: Variant[];
   selected?: Variant;
-  onPick: (v: Variant) => void;
+  quantity?: number;
+  onPick: (v: Variant, n?: number) => void;
   busy: boolean;
 }) {
   const [query, search] = useState("");
   const [sort, order] = useState("default");
   const [limit, show] = useState(30);
   const [filters, setFilters] = useState<Record<string, Set<string>>>({});
-  const amounts = rows.map((v) => v.price);
+  const runName = quantityField(fields)?.name;
+  const bands = new Map<Variant, { min: number; max: number }>();
+  const amounts = rows.map((v) => {
+    const band = runName && parseRange(v.options[runName]);
+    if (runName && band) bands.set(v, band);
+    return v.price;
+  });
   const first = Math.min(...amounts),
-    last = Math.max(...amounts);
+    last = Math.max(
+      ...amounts,
+      ...Array.from(bands, ([v, band]) => rangeTotal(v, runName!, band.max)),
+    );
   const [[low, high], setRange] = useState([first, last]);
   const [[floor, ceiling], setDomain] = useState([first, last]);
   const span = ceiling - floor;
@@ -240,11 +253,38 @@ export function PriceList({
   );
   const terms = normalize(query).trim().split(/\s+/);
   const counts = fields.map(() => new Map<string, number>());
-  const matches = rows.filter(({ options, price }) => {
-    if (price < low || price > high) return false;
+  // Keep each band as one row. The displayed count must fit both budget bounds.
+  const quantities = new Map<Variant, number>();
+  function total(v: Variant, n = quantities.get(v)) {
+    return n && bands.has(v) ? rangeTotal(v, runName!, n) : v.price;
+  }
+  const matches = rows.filter((v) => {
+    const { options, price } = v;
+    const band = bands.get(v);
+    if (band) {
+      const unit = rangeRate(v, band.min),
+        fee = v.flatFee ?? 0;
+      const min = Math.max(band.min, Math.ceil((low - fee) / unit));
+      const max = Math.min(band.max, Math.floor((high - fee) / unit));
+      if (min > max) return false;
+      quantities.set(
+        v,
+        quantity && quantity >= min && quantity <= max ? quantity : min,
+      );
+    } else if (price < low || price > high) return false;
     if (query.trim()) {
       const text = normalize(Object.values(options).join(" "));
-      if (!terms.every((t) => text.includes(t))) return false;
+      if (
+        !terms.every(
+          (t) =>
+            text.includes(t) ||
+            (band &&
+              /^\d+$/.test(t) &&
+              Number(t) >= band.min &&
+              Number(t) <= band.max),
+        )
+      )
+        return false;
     }
     // Count alternatives against all filters except the field being changed.
     let mismatch: string | undefined;
@@ -265,8 +305,8 @@ export function PriceList({
     setFilters({});
     resetRange();
   }
-  const best = bestPrintRun(fields, matches);
-  const runs = comparePrintRuns(fields, rows);
+  const best = bestPrintRun(fields, matches, high);
+  const runs = comparePrintRuns(fields, rows, quantities);
   const units = new Set(
     Array.from(runs.values()).flatMap((run) => (run ? [run.unit] : [])),
   );
@@ -279,7 +319,7 @@ export function PriceList({
           (runs.get(b)?.unitPrice ?? Infinity) || a.price - b.price,
     );
 
-  if (sort === "cheap") matches.sort((a, b) => a.price - b.price);
+  if (sort === "cheap") matches.sort((a, b) => total(a) - total(b));
   if (sort === "fast") matches.sort((a, b) => a.days - b.days);
   return (
     <section id="prices" className={s.prices} aria-labelledby="list-title">
@@ -288,6 +328,13 @@ export function PriceList({
           <h2 id="list-title">لیست قیمت {title}</h2>
           <p role="status">
             {fa(matches.length)} از {fa(rows.length)} ترکیب · قیمت‌ها به تومان
+            {!!bands.size && (
+              <>
+                <br />
+                قیمت کل برای تعداد انتخابی شما یا کمترین تعداد مجاز هر بازه
+                محاسبه می‌شود.
+              </>
+            )}
           </p>
         </div>
         <label>
@@ -417,13 +464,13 @@ export function PriceList({
               </strong>
               <span>
                 {Object.values(best.row.options).join("، ")} ·{" "}
-                {money(best.row.price)}
+                {money(total(best.row, best.quantity))}
               </span>
             </div>
             <button
               type="button"
               disabled={busy}
-              onClick={() => onPick(best.row)}
+              onClick={() => onPick(best.row, best.quantity)}
             >
               انتخاب این ترکیب <ChevronLeft size={16} />
             </button>
@@ -500,24 +547,32 @@ export function PriceList({
             </thead>
             <tbody>
               {matches.slice(0, limit).map((v) => {
-                const active = v.sku === selected?.sku;
+                const n = quantities.get(v);
+                const active =
+                  v.sku === selected?.sku && (!n || n === quantity);
                 const run = runs.get(v);
                 return (
                   <tr
                     key={v.sku}
                     data-active={active}
                     onClick={() => {
-                      if (!busy) onPick(v);
+                      if (!busy) onPick(v, n);
                     }}
                   >
                     {fields.map((f) => (
                       <td key={f.name} data-label={f.name}>
-                        {v.options[f.name]}
+                        {f.name === runName && bands.has(v)
+                          ? fa(bands.get(v)!.min) +
+                            " تا " +
+                            fa(bands.get(v)!.max) +
+                            " عدد"
+                          : v.options[f.name]}
                       </td>
                     ))}
                     <td data-label="زمان چاپ">{fa(v.days)} روز کاری</td>
                     <td className={s.totalPrice} data-label="قیمت کل">
-                      <strong>{money(v.price)}</strong>
+                      <strong>{money(total(v))}</strong>
+                      {n && <small>برای {fa(n)} عدد</small>}
                     </td>
                     {units.size > 0 && (
                       <td className={s.unitPrice} data-label={unitTitle}>
@@ -533,7 +588,15 @@ export function PriceList({
                                 <span>
                                   {savingsLabel(run.comparison.percent)} ·{" "}
                                   <bdi>
-                                    {money(Math.abs(run.comparison.amount))}
+                                    {money(
+                                      Math.abs(
+                                        Math.round(
+                                          (run.comparison.amount *
+                                            (n ?? run.quantity)) /
+                                            run.quantity,
+                                        ),
+                                      ),
+                                    )}
                                   </bdi>
                                 </span>
                                 نسبت به {fa(run.comparison.quantity)} {run.unit}

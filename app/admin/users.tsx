@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   areas,
+  mergePermissions,
   type RoleInfo,
   type Area,
   type Level,
@@ -25,6 +26,10 @@ const levels: Record<Level, string> = {
   write: "مدیریت",
 };
 const defaults: Permissions = {
+  tasks: "none",
+  production: "none",
+  hero: "none",
+  seller: "none",
   dashboard: "none",
   products: "none",
   prices: "none",
@@ -86,7 +91,9 @@ export function Users({
           تغییر مجوزهای نقش برای همه کاربران آن اعمال می‌شود.
         </p>
         {roles.map((r) => {
-          const count = users.filter((u) => u.role === r.key).length;
+          const count = users.filter(
+            (u) => u.role === r.key || u.extraRoles?.includes(r.key),
+          ).length;
           return (
             <div key={r.key} className="staff-row">
               <strong>{r.name}</strong>
@@ -158,14 +165,19 @@ export function Users({
         {users
           .filter(
             (u) =>
-              (!filter || u.role === filter) &&
+              (!filter ||
+                u.role === filter ||
+                u.extraRoles?.includes(filter)) &&
               (u.name + " " + u.username).includes(query.trim()),
           )
           .map((user) => {
-            const grants =
-              user.permissions ??
-              roles.find((r) => r.key === user.role)?.permissions ??
-              defaults;
+            const groups = [user.role, ...(user.extraRoles ?? [])];
+            const grants = mergePermissions([
+              user.permissions ?? defaults,
+              ...roles
+                .filter((r) => groups.includes(r.key))
+                .map((r) => r.permissions),
+            ]);
             const summary = keys
               .filter((k) => grants[k] && grants[k] !== "none")
               .map((k) => areas[k] + " (" + levels[grants[k]] + ")")
@@ -179,7 +191,7 @@ export function Users({
                   </small>
                 </div>
                 <p>
-                  <b>{names.get(user.role)}</b> {summary}
+                  <b>{groups.map((k) => names.get(k)).join("، ")}</b> {summary}
                 </p>
                 <div className="actions">
                   <button
@@ -261,6 +273,7 @@ function EditUser({
         const user = {
           ...initial,
           role,
+          extraRoles: form.getAll("extraRoles"),
           name: String(form.get("name")).trim(),
           username: String(form.get("username")).trim(),
           permissions,
@@ -359,6 +372,27 @@ function EditUser({
             حساب فعال باشد
           </label>
         </div>
+        {role !== "user" && roles.some((r) => r.key !== role) && (
+          <fieldset>
+            <legend>نقش‌های تکمیلی</legend>
+            <small>
+              بالاترین سطح دسترسی نقش‌های انتخاب‌شده برای هر بخش اعمال می‌شود.
+            </small>
+            {roles
+              .filter((r) => r.key !== role)
+              .map((r) => (
+                <label key={r.key} className="actions">
+                  <input
+                    type="checkbox"
+                    name="extraRoles"
+                    value={r.key}
+                    defaultChecked={initial.extraRoles?.includes(r.key)}
+                  />
+                  {r.name}
+                </label>
+              ))}
+          </fieldset>
+        )}
         {editing && (
           <small>پس از ذخیره، این کاربر باید دوباره وارد پنل شود.</small>
         )}
@@ -386,7 +420,10 @@ function Matrix({
   return (
     <div className="panel permission-panel">
       <h2>سطح دسترسی هر بخش</h2>
-      <p>پیشخوان فقط اطلاعات بخش‌های مجاز را نمایش می‌دهد.</p>
+      <p>
+        وضعیت کارها برای همه اعضای تیم قابل مشاهده است. برای شروع و تکمیل مراحل
+        نقش، مجوز مدیریت کارتابل یا بخش مربوط را بدهید.
+      </p>
       {keys.map((k) => (
         <div
           role="radiogroup"
@@ -397,14 +434,22 @@ function Matrix({
           <strong>{areas[k]}</strong>
           <div>
             {(Object.keys(levels) as Level[])
-              .filter((l) => l !== "write" || k !== "dashboard")
+              .filter((l) =>
+                k === "tasks"
+                  ? l !== "none"
+                  : l !== "write" || k !== "dashboard",
+              )
               .map((l) => (
                 <label key={l}>
                   <input
                     type="radio"
                     name={k}
                     value={l}
-                    checked={permissions[k] === l}
+                    checked={
+                      k === "tasks" && permissions[k] === "none"
+                        ? l === "read"
+                        : permissions[k] === l
+                    }
                     onChange={() => set({ ...permissions, [k]: l })}
                   />
                   {levels[l]}

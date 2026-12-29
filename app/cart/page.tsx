@@ -161,54 +161,63 @@ export default function Basket() {
               </div>
             </div>
           )}
-          {cart.items.map((i) => (
-            <div key={i.sku} className={s.line}>
-              <article>
-                <Cover
-                  id={products.find((p) => p.slug === i.slug)?.images?.[0]}
-                  slug={i.slug}
-                  title={i.title}
-                />
-                <div>
-                  <Link href={"/product/" + i.slug}>
-                    <h3>{i.title}</h3>
-                  </Link>
-                  <p>{Object.values(i.options).join(" • ")}</p>
-                  <b>{money(i.price)}</b>
-                </div>
-                <button
-                  disabled={!!busy}
-                  aria-label={"حذف " + i.title}
-                  onClick={() => {
-                    if (
-                      i.files?.length &&
-                      !confirm("این محصول و فایل‌های پیوست آن حذف شوند؟")
-                    )
-                      return;
-                    request("در حال حذف محصول…", async () =>
-                      setCart(
-                        await api<Cart>("cart", "DELETE", { sku: i.sku }),
-                      ),
-                    );
-                  }}
-                >
-                  <Trash2 size={20} />
-                </button>
-              </article>
-              {account && (
-                <Files
-                  item={i}
-                  busy={!!busy}
-                  change={(side, file) =>
-                    request(
-                      file ? "در حال بارگذاری فایل…" : "در حال حذف فایل…",
-                      async () => setCart(await changeFile(i.sku, side, file)),
-                    )
-                  }
-                />
-              )}
-            </div>
-          ))}
+          {cart.items
+            .map((item) => ({
+              ...item,
+              slug:
+                products.find((p) => p.variants.some((v) => v.sku === item.sku))
+                  ?.slug ?? item.slug,
+            }))
+            .map((i) => (
+              <div key={i.sku} className={s.line}>
+                <article>
+                  <Cover
+                    id={products.find((p) => p.slug === i.slug)?.images?.[0]}
+                    slug={i.slug}
+                    title={i.title}
+                  />
+                  <div>
+                    <Link href={"/product/" + i.slug}>
+                      <h3>{i.title}</h3>
+                    </Link>
+                    <p>{Object.values(i.options).join(" • ")}</p>
+                    <b>{money(i.price)}</b>
+                    {i.quantity && <p>هر عدد {money(i.price / i.quantity)}</p>}
+                  </div>
+                  <button
+                    disabled={!!busy}
+                    aria-label={"حذف " + i.title}
+                    onClick={() => {
+                      if (
+                        i.files?.length &&
+                        !confirm("این محصول و فایل‌های پیوست آن حذف شوند؟")
+                      )
+                        return;
+                      request("در حال حذف محصول…", async () =>
+                        setCart(
+                          await api<Cart>("cart", "DELETE", { sku: i.sku }),
+                        ),
+                      );
+                    }}
+                  >
+                    <Trash2 size={20} />
+                  </button>
+                </article>
+                {account && (
+                  <Files
+                    item={i}
+                    busy={!!busy}
+                    change={(side, file) =>
+                      request(
+                        file ? "در حال بارگذاری فایل…" : "در حال حذف فایل…",
+                        async () =>
+                          setCart(await changeFile(i.sku, side, file)),
+                      )
+                    }
+                  />
+                )}
+              </div>
+            ))}
           <Link href="/#catalog">+ ادامه خرید</Link>
         </section>
         <form

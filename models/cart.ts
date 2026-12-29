@@ -56,7 +56,7 @@ schema.index({ "items.files.id": 1 });
 if (
   process.env.NODE_ENV === "development" &&
   models.Cart &&
-  !models.Cart.schema.path("checkout.production")
+  !models.Cart.schema.path("checkout.journeys.steps.artwork")
 )
   models.Cart.db.deleteModel("Cart");
 export const Cart =

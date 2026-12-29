@@ -8,6 +8,10 @@ export const owner: Viewer = {
   role: "superadmin",
   permissions: {
     dashboard: "read",
+    production: "write",
+    tasks: "write",
+    hero: "write",
+    seller: "write",
     categories: "write",
     products: "write",
     prices: "write",
@@ -23,6 +27,10 @@ export function parsePermissions(input: unknown): Permissions {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw invalid();
   const values: Record<string, unknown> = {
+    hero: "none",
+    seller: "none",
+    tasks: "none",
+    production: (input as Record<string, unknown>).orders,
     payments: "none",
     shipments: "none",
     shipping: "none",

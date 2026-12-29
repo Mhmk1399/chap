@@ -1,0 +1,157 @@
+.runs {
+  scroll-margin-top: 28px;
+  container-type: inline-size;
+}
+.heading,
+.switcher,
+.actions,
+.preview,
+.preview label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.heading,
+.preview {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.switcher {
+  background: var(--surface);
+  padding: 4px;
+  border-radius: 10px;
+  gap: 4px;
+}
+.runs .switcher button[aria-pressed="true"] {
+  background: var(--navy);
+  color: var(--white);
+}
+.runs .entry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin: 18px 0 12px;
+}
+.runs .entry[data-range="false"] {
+  grid-template-columns: 1fr 1fr auto;
+}
+.runs .entry label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.runs .entry input,
+.runs .preview input {
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  text-align: right;
+}
+.runs .entry button {
+  min-height: 44px;
+}
+.preview {
+  background: var(--surface);
+  border-inline-start: 3px solid var(--ocean);
+  padding: 12px 16px;
+  border-radius: 8px;
+  margin: 8px 0 15px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.preview strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.runs .preview input {
+  max-width: 96px;
+  text-align: center;
+}
+.list {
+  max-height: 340px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 11px 6px;
+}
+.row[data-editing="true"] {
+  background: var(--tint);
+}
+.row b {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.row svg {
+  width: 17px;
+}
+.actions {
+  gap: 4px;
+}
+@container (max-width:610px) {
+  .runs .entry,
+  .runs .entry[data-range="false"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .runs .entry[data-range="false"] label:first-child {
+    grid-column: 1/-1;
+  }
+  .amount,
+  .runs .entry button {
+    grid-column: 1/-1;
+  }
+  .preview {
+    padding: 10px;
+    justify-content: center;
+    text-align: center;
+  }
+  .row {
+    gap: 6px;
+    padding: 10px 0;
+  }
+  .row b {
+    font-size: 13px;
+  }
+  .row .actions {
+    gap: 0;
+  }
+  .row .actions button {
+    padding: 5px;
+  }
+}
+.shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.shortcuts button {
+  color: var(--ocean);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+:global(.builder) > div > .shortcuts {
+  margin-bottom: 12px;
+}
+@media (max-width: 620px) {
+  .shortcuts {
+    width: 100%;
+  }
+  .shortcuts button,
+  .runs .switcher button {
+    flex: 1;
+    white-space: normal;
+    font-size: 13px;
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .runs .switcher {
+    width: 100%;
+  }
+}

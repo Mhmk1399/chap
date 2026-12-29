@@ -2,8 +2,9 @@ import { endpoint, input, Problem } from "@/lib/http";
 import { requireAdmin } from "@/lib/admin-auth";
 import { forbidden } from "@/lib/access";
 import { getSeller, saveSeller, previewSeller } from "@/lib/seller";
-async function authorize() {
-  if (!(await requireAdmin()).owner) forbidden();
+async function authorize(write = false) {
+  const level = (await requireAdmin()).permissions.seller;
+  if (level === "none" || (write && level !== "write")) forbidden();
 }
 export function GET() {
   return endpoint(async () => {
@@ -13,7 +14,7 @@ export function GET() {
 }
 export function POST(req: Request) {
   return endpoint(async () => {
-    await authorize();
+    await authorize(true);
     const origin = req.headers.get("origin");
     if (origin && new URL(origin).host !== req.headers.get("host")) forbidden();
     if (Number(req.headers.get("content-length")) > 2900000)

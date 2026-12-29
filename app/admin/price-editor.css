@@ -42,9 +42,6 @@
 .admin .tariff [role="alert"] {
   margin-top: 14px;
 }
-.admin .tariff + .panel .bulk > div {
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-}
 .admin .tariff-line input {
   font-variant-numeric: tabular-nums;
 }
@@ -179,7 +176,7 @@
   max-height: 62vh;
   border: 1px solid var(--line);
   border-radius: 12px;
-  margin: 12px 0;
+  margin: 8px 0;
 }
 .admin .matrix table {
   border-collapse: separate;
@@ -188,7 +185,7 @@
   font-size: 14px;
 }
 .admin .matrix :is(th, td) {
-  padding: 8px 5px;
+  padding: 6px 5px;
   text-align: center;
   border-bottom: 1px solid var(--line);
   border-inline-end: 1px solid var(--line);
@@ -224,21 +221,366 @@
 .admin .matrix td:nth-child(2) {
   min-width: 125px;
 }
-.admin .matrix-cell {
-  display: grid;
-  grid-template-columns: minmax(84px, 1fr) 68px;
-  gap: 3px;
-}
-.admin .matrix :is(input, select) {
-  min-width: 0;
-  width: 100%;
-  padding: 7px 4px;
-  font-size: 14px;
-}
-.admin .matrix-cell[data-own="true"] input {
-  background: var(--tint);
-  border-color: var(--ocean);
-}
 .admin .matrix tr:focus-within td {
   background: var(--surface);
+}
+.admin .pricing-product,
+.admin .pricing-product label,
+.admin .pricing-views,
+.admin .pricing-filter,
+.admin .matrix-key,
+.admin .matrix-key span,
+.admin .matrix-help summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.admin .pricing-workspace .panel.pricing-save,
+.admin .panel.pricing-product {
+  padding: 12px 18px;
+  margin-bottom: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.admin .pricing-product label {
+  flex: 1 1 270px;
+  min-width: 0;
+  font-weight: 700;
+}
+.admin .pricing-product label svg {
+  color: var(--ocean);
+}
+.admin .pricing-product select {
+  max-width: 380px;
+  font-size: 16px;
+  flex: 1;
+}
+.admin .pricing-product .plain {
+  color: var(--ocean);
+}
+.admin
+  .pricing-workspace:has(
+    .tariff > div:not([hidden]) > .pricing-rates .rate-line:nth-child(8)
+  )
+  .pricing-save {
+  position: sticky;
+  bottom: 10px;
+  z-index: 5;
+  box-shadow: 0 6px 20px var(--shadow-light);
+}
+.admin .pricing-save > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.admin .pricing-save small {
+  display: block;
+}
+.admin .pricing-save [role="alert"] {
+  font-size: 13px;
+}
+.admin .pricing-workspace .panel.tariff {
+  padding: 16px 20px;
+  margin-bottom: 12px;
+}
+.admin .tariff {
+  container-type: inline-size;
+}
+.admin .tariff > .bar {
+  margin-bottom: 10px;
+}
+.admin .pricing-views {
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 16px;
+  gap: 16px;
+}
+.admin .pricing-views button {
+  color: var(--muted);
+  border-radius: 0;
+  min-height: 46px;
+  margin-bottom: -1px;
+  border-bottom: 3px solid transparent;
+}
+.admin .pricing-views [aria-pressed="true"] {
+  border-color: var(--ocean);
+  color: var(--ocean);
+  font-weight: 800;
+}
+.admin .tariff .matrix {
+  margin: 0;
+}
+.admin .matrix .bar {
+  margin: 0 0 10px;
+}
+.admin .matrix .actions {
+  gap: 6px;
+}
+.admin .matrix .plain {
+  min-height: 38px;
+  padding: 5px 10px;
+  color: var(--ocean);
+  font-size: 13px;
+  gap: 6px;
+}
+.admin .matrix .plain svg {
+  width: 16px;
+}
+.admin .pricing-filter {
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.admin .matrix .pricing-filter select {
+  width: 155px;
+  min-height: 38px;
+  padding: 5px 10px;
+}
+.admin .matrix-help {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.admin .matrix-help details {
+  display: contents;
+}
+.admin .matrix-help summary {
+  gap: 6px;
+  cursor: pointer;
+  color: var(--ocean);
+  font-weight: 600;
+}
+.admin .matrix-help summary::-webkit-details-marker {
+  display: none;
+}
+.admin .matrix-help p {
+  grid-column: 1/-1;
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--mist);
+}
+.admin .matrix th small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.admin .matrix th {
+  font-size: 14px;
+}
+.admin .matrix .matrix-scroll {
+  scroll-padding: 76px 120px 22px 10px;
+  scrollbar-color: var(--slate) var(--surface);
+}
+.admin .matrix .matrix-cell {
+  grid-template-columns: minmax(72px, 1fr) 94px;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--white);
+}
+.admin .matrix .matrix-cell input,
+.admin .matrix .matrix-cell select {
+  border: none;
+  background: transparent;
+  min-height: 36px;
+  padding: 5px;
+  font-size: 14px;
+}
+.admin .matrix .matrix-cell select {
+  border-inline-start: 1px solid var(--line);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.admin .matrix .matrix-cell[data-own="true"] {
+  background: var(--tint);
+  border-color: var(--ice);
+}
+.admin .matrix td input {
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  min-height: 38px;
+  padding: 5px;
+  font-weight: 600;
+}
+.admin .matrix td input:focus {
+  background: var(--white);
+}
+.admin .matrix tbody th {
+  font-variant-numeric: tabular-nums;
+  min-width: 122px;
+}
+.admin .matrix-key {
+  font-size: 13px;
+  color: var(--muted);
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.admin .matrix-key span {
+  gap: 6px;
+}
+.admin .matrix-key span:before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--white);
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+.admin .matrix-key span + span:before {
+  background: var(--tint);
+  border-color: var(--ice);
+}
+.admin .matrix-key small {
+  font-size: 12px;
+}
+.admin .pricing-rates .bulk {
+  padding: 8px 14px;
+}
+.admin .pricing-rates .bulk > div {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.admin .pricing-rates .bar h2 {
+  font-size: 16px;
+}
+.admin .pricing-rates .rate-line {
+  padding: 9px 10px;
+}
+.admin .pricing-rates .rate-line:focus-within {
+  background: var(--surface);
+}
+.admin .pricing-rates .rate-line input:not([type="checkbox"]) {
+  min-height: 38px;
+  padding: 5px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.admin .pricing-rates .rate-line label {
+  font-size: 13px;
+}
+.admin .pricing-rates .rate-line input:not([type="checkbox"]) {
+  font-size: 15px;
+}
+@container (max-width:620px) {
+  .admin .tariff .pricing-views {
+    gap: 4px;
+    justify-content: space-between;
+  }
+  .admin .tariff .pricing-views button {
+    gap: 4px;
+    flex: 1;
+    font-size: 13px;
+    padding: 5px 0;
+  }
+  .admin .tariff .matrix .bar {
+    gap: 10px;
+  }
+  .admin .tariff .matrix .pricing-filter {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .admin .tariff .matrix .pricing-filter select {
+    flex: 1;
+  }
+  .admin .tariff .matrix .actions {
+    width: 100%;
+  }
+  .admin .tariff .matrix .actions button {
+    flex: 1;
+  }
+  .admin .tariff .matrix-help {
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+  }
+  .admin .tariff .matrix-key {
+    gap: 6px 12px;
+  }
+  .admin .tariff .matrix tbody th {
+    min-width: 92px;
+    font-size: 13px;
+  }
+  .admin .tariff .matrix td:nth-child(2) {
+    min-width: 105px;
+  }
+  .admin .tariff .matrix :is(th, td) {
+    padding: 6px 4px;
+  }
+  .admin .pricing-rates .rate-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+    padding: 10px 0;
+  }
+  .admin .pricing-rates .rate-line > div:first-child {
+    grid-column: 1/-1;
+  }
+  .admin .pricing-rates .rate-line > .computed {
+    grid-column: auto;
+  }
+  .admin .tariff .rate-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width:385px) {
+  .admin .tariff .pricing-views svg {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .admin .pricing-product .plain {
+    width: 100%;
+  }
+  .admin .pricing-save .primary {
+    padding: 9px 11px;
+  }
+  .admin .pricing-save b {
+    font-size: 13px;
+  }
+  .admin .pricing-save small {
+    font-size: 12px;
+  }
+}
+.admin .tariff .matrix-help summary {
+  padding: 1px 0;
+}
+.admin .tariff .matrix-help details[open] summary svg {
+  transform: none;
+}
+
+.admin .tariff .bulk summary {
+  display: flex;
+  padding: 5px 0;
+  color: var(--ocean);
+  font-weight: 600;
+}
+.admin .tariff .bulk summary:before {
+  content: "+";
+  font-size: 18px;
+}
+.admin .tariff .bulk[open] summary:before {
+  content: "−";
+}
+.admin .matrix .swipe-help {
+  display: none;
+}
+@container (max-width:620px) {
+  .admin .tariff .matrix .swipe-help {
+    display: block;
+    color: var(--ocean);
+    font-size: 12px;
+  }
+
+  .admin .tariff .matrix-help > span:first-child {
+    grid-column: 1/-1;
+  }
+  .admin .tariff .matrix-help summary {
+    font-size: 12px;
+  }
+}
+@media (max-width: 620px) {
+  .admin .pricing-workspace .panel.pricing-save,
+  .admin .panel.pricing-product,
+  .admin .pricing-workspace .panel.tariff {
+    padding: 12px;
+  }
 }

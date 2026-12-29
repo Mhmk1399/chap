@@ -6,8 +6,10 @@ import { ShoppingBag, Clock3 } from "lucide-react";
 import { api, fa, money, message, Status, useShop } from "@/components/store";
 import { Gallery } from "@/components/gallery";
 import type { Cart, Product, Variant } from "@/lib/types";
-import { savingsLabel, quantityField } from "@/lib/print-quantity";
-import { runChoices } from "@/lib/product-runs";
+import { digitsOnly, savingsLabel, quantityField } from "@/lib/print-quantity";
+import { parseRange, rangeTotal } from "@/lib/run-range";
+import { runChoices, runNumber } from "@/lib/product-runs";
+import { costBreakdown } from "@/lib/pricing";
 import { fieldsFor } from "@/lib/variants";
 import { PriceList } from "./price-list";
 import priceStyles from "./price-list.module.css";
@@ -21,6 +23,95 @@ function priceDifference(delta: number) {
   );
 }
 
+function PriceDetails({
+  product,
+  row,
+  quantity,
+  total,
+  runName,
+}: {
+  product: Product;
+  row: Variant;
+  quantity: number;
+  total: number;
+  runName?: string;
+}) {
+  const detail = costBreakdown(product, row, quantity, total);
+  const band = runName && parseRange(row.options[runName]);
+  const count = band ? quantity : runName ? runNumber(row.options[runName]) : 0;
+  return (
+    <section className={styles.breakdown} aria-label="ریز محاسبه قیمت">
+      <div className={styles.detailHead}>
+        <b>ریز محاسبه قیمت</b>
+        {!!count && <span>{fa(count)} عدد</span>}
+      </div>
+      {detail ? (
+        <ul>
+          <li>
+            <div>
+              قیمت پایه
+              {detail.unitBase !== undefined && (
+                <small>
+                  هر عدد {money(detail.unitBase)} × {fa(detail.count)}
+                </small>
+              )}
+            </div>
+            <b>{money(detail.base)}</b>
+          </li>
+          {detail.charges.map((r) => (
+            <li key={r.field}>
+              <div>
+                {r.field} · {r.value}
+                <small>
+                  {r.kind === "percent"
+                    ? fa(r.amount) + "٪ از جمع پایه و گزینه‌ها"
+                    : r.kind === "multiplier"
+                      ? "ضریب " + fa(r.amount)
+                      : r.perPiece
+                        ? "هر عدد " + money(r.amount) + " × " + fa(detail.count)
+                        : r.kind === "order"
+                          ? "مبلغ ثابت · یک‌بار"
+                          : "مبلغ ثابت برای تیراژ"}
+                </small>
+              </div>
+              <b>{r.delta === 0 ? "بدون هزینه" : priceDifference(r.delta)}</b>
+            </li>
+          ))}
+          {detail.included.map(([field, value]) => (
+            <li key={field}>
+              <div>
+                {field} · {value}
+              </div>
+              <span>بدون هزینه</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <>
+          <p>
+            قیمت این ترکیب به‌صورت یکجا ثبت شده و هزینهٔ گزینه‌ها جداگانه مشخص
+            نیست.
+          </p>
+          <ul>
+            {Object.entries(row.options)
+              .filter(([field]) => field !== runName)
+              .map(([field, value]) => (
+                <li key={field}>
+                  <div>{field}</div>
+                  <b>{value}</b>
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
+      {count > 1 && (
+        <div className={styles.average}>
+          میانگین هر عدد <b>{money(Math.round(total / count))}</b>
+        </div>
+      )}
+    </section>
+  );
+}
 export default function Detail() {
   const { slug } = useParams<{ slug: string }>();
   const { products, pending, error } = useShop();
@@ -44,9 +135,22 @@ function Configure({ product: p }: { product: Product }) {
   const fields = dimensions.filter((f) => f !== run);
   const all = run ? [run, ...fields] : fields;
   const summary = useRef<HTMLDivElement>(null);
-  function pickRow(row: Variant) {
+  const hasBands = run?.values.some((value) => parseRange(value)) ?? false;
+  const [count, setCount] = useState("");
+  const quantity = Number(count);
+  function chooseRun(row: Variant) {
+    if (hasBands && run) {
+      const label = row.options[run.name];
+      const band = parseRange(label);
+      if (!band || quantity < band.min || quantity > band.max)
+        setCount(String(runNumber(label)));
+    }
     select(row);
     setError("");
+  }
+  function pickRow(row: Variant, n?: number) {
+    chooseRun(row);
+    if (hasBands && n) setCount(String(n));
     requestAnimationFrame(() => {
       summary.current?.focus({ preventScroll: true });
       summary.current?.scrollIntoView({
@@ -62,21 +166,50 @@ function Configure({ product: p }: { product: Product }) {
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const added = cart?.items.some((item) => item.sku === selected?.sku);
-  const runs = runChoices(p, run, selected);
+
+  const runs = runChoices(p, run, selected, quantity);
   const comparedUnits = new Set(
     runs.flatMap((r) => (r.metrics?.comparison ? [r.metrics.unit] : [])),
   );
-  const currentRun = runs.find(
-    (r) => run && r.value === selected?.options[run.name],
-  );
+  function forQuantity(n: number) {
+    return runs.find((r) => {
+      const band = parseRange(r.value);
+      return band ? n >= band.min && n <= band.max : runNumber(r.value) === n;
+    });
+  }
+  const currentRun = hasBands
+    ? quantity
+      ? forQuantity(quantity)
+      : undefined
+    : runs.find((r) => run && r.value === selected?.options[run.name]);
+  const invalid = hasBands && !currentRun?.target;
+  const band = currentRun && parseRange(currentRun.value);
+  const existing = cart?.items.find((i) => i.sku === selected?.sku);
+  const added = existing && (!band || existing.quantity === quantity);
+  function totalFor(row: Variant) {
+    return band && run ? rangeTotal(row, run.name, quantity) : row.price;
+  }
+  const total = selected && !invalid ? totalFor(selected) : undefined;
+  function enterCount(raw: string) {
+    const digits = digitsOnly(raw);
+    if (!/^\d{0,16}$/.test(digits)) return;
+    setCount(digits);
+    const target = forQuantity(Number(digits))?.target;
+    if (target) select(target);
+    setError("");
+  }
   async function add() {
-    if (!selected) return;
+    if (!selected || invalid) return;
     setError("");
     setBusy(true);
     try {
       if (!added)
-        setCart(await api<Cart>("cart", "POST", { sku: selected.sku }));
+        setCart(
+          await api<Cart>("cart", "POST", {
+            sku: selected.sku,
+            quantity: band ? quantity : undefined,
+          }),
+        );
       router.push("/cart");
     } catch (e) {
       setError(message(e));
@@ -101,9 +234,55 @@ function Configure({ product: p }: { product: Product }) {
 
           {run && (
             <fieldset className={styles.runPicker} disabled={busy}>
-              <legend>انتخاب تیراژ</legend>
+              <legend>{hasBands ? "تعداد چاپ" : "انتخاب تیراژ"}</legend>
+              {hasBands && (
+                <>
+                  <div className={styles.orderCount}>
+                    <label className={styles.entry}>
+                      <input
+                        aria-label="تعداد چاپ"
+                        inputMode="numeric"
+                        dir="ltr"
+                        value={count}
+                        placeholder={String(runNumber(runs[0].value))}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => enterCount(e.target.value)}
+                        aria-invalid={!!count && invalid}
+                        aria-describedby="quantity-guide"
+                      />
+                      <span>عدد</span>
+                    </label>
+                    <div id="quantity-guide" aria-live="polite">
+                      {count && invalid ? (
+                        <span role="alert">
+                          {currentRun
+                            ? "این تیراژ با گزینه‌های فعلی موجود نیست."
+                            : "تعداد واردشده در هیچ‌یک از بازه‌ها نیست."}
+                        </span>
+                      ) : total !== undefined ? (
+                        <>
+                          <span>
+                            {fa(quantity)} عدد ×{" "}
+                            {money(
+                              (total - (selected?.flatFee ?? 0)) / quantity,
+                            )}
+                            {selected?.flatFee
+                              ? " + (" + money(selected.flatFee) + ")"
+                              : ""}
+                          </span>
+                          <strong>جمع چاپ · {money(total)}</strong>
+                        </>
+                      ) : (
+                        <span>
+                          تعداد دلخواه را بنویسید یا یک بازه را انتخاب کنید.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
               {run.hint && <small>{run.hint}</small>}
-              <div className={styles.choices}>
+              <div className={styles.choices} data-bands={hasBands}>
                 {runs.map((choice) => {
                   const { target, total } = choice;
                   if (!target || !total)
@@ -114,15 +293,71 @@ function Configure({ product: p }: { product: Product }) {
                       </button>
                     );
                   const active = currentRun === choice;
+                  const bounds = parseRange(choice.value);
+                  if (hasBands && choice.metrics) {
+                    const {
+                      comparison,
+                      unit,
+                      unitPrice,
+                      quantity: minimum,
+                    } = choice.metrics;
+                    const n = active ? quantity : minimum;
+                    return (
+                      <button
+                        type="button"
+                        key={choice.value}
+                        aria-pressed={active}
+                        onClick={() => chooseRun(target)}
+                      >
+                        <div className={styles.tariffLine}>
+                          <bdi>
+                            {bounds && bounds.min !== bounds.max
+                              ? fa(bounds.min) + " تا " + fa(bounds.max)
+                              : fa(minimum)}{" "}
+                            {unit}
+                          </bdi>
+                          <strong>
+                            هر {unit} · {money(unitPrice)}
+                          </strong>
+                        </div>
+                        <div className={styles.tariffLine}>
+                          <span>
+                            {fa(n)} {unit} ·{" "}
+                            {money(
+                              bounds
+                                ? rangeTotal(total, run.name, n)
+                                : total.price,
+                            )}
+                          </span>
+                          {choice.bestValue && runs.length > 1 && (
+                            <b className={styles.bestValue}>به‌صرفه‌ترین</b>
+                          )}
+                        </div>
+                        {comparison && (
+                          <span
+                            className={styles.runSaving}
+                            data-saving={comparison.percent > 0}
+                          >
+                            <b>
+                              {savingsLabel(comparison.percent)} ·{" "}
+                              {money(
+                                Math.abs(
+                                  Math.round((comparison.amount * n) / minimum),
+                                ),
+                              )}
+                            </b>{" "}
+                            نسبت به {fa(comparison.quantity)} {unit}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  }
                   return (
                     <button
                       key={choice.value}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => {
-                        select(target);
-                        setError("");
-                      }}
+                      onClick={() => chooseRun(target)}
                     >
                       <div className={styles.runHeading}>
                         <bdi>{choice.value}</bdi>
@@ -188,6 +423,7 @@ function Configure({ product: p }: { product: Product }) {
                     type="button"
                     onClick={() => {
                       select(undefined);
+                      setCount("");
                       setError("");
                     }}
                   >
@@ -202,7 +438,7 @@ function Configure({ product: p }: { product: Product }) {
               )}
             </fieldset>
           )}
-          {selected && (
+          {selected && total !== undefined && (
             <>
               {fields.length > 0 && (
                 <p className={styles.guide}>
@@ -235,7 +471,7 @@ function Configure({ product: p }: { product: Product }) {
                     if (matching.length) candidates = matching;
                   }
                   const target = candidates[0];
-                  const delta = target.price - selected.price;
+                  const delta = totalFor(target) - totalFor(selected);
                   const current = value === selected.options[name];
                   return [
                     {
@@ -300,16 +536,13 @@ function Configure({ product: p }: { product: Product }) {
                 aria-atomic="true"
               >
                 {all.length > 0 && (
-                  <dl>
-                    {all.map(({ name }) => (
-                      <div key={name}>
-                        <dt>{name}</dt>
-                        <dd>
-                          <bdi>{selected.options[name]}</bdi>
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
+                  <PriceDetails
+                    product={p}
+                    row={selected}
+                    quantity={quantity}
+                    total={total}
+                    runName={run?.name}
+                  />
                 )}
                 <div className={"sum " + styles.total}>
                   <div>
@@ -319,7 +552,7 @@ function Configure({ product: p }: { product: Product }) {
                       {fa(selected.days)} روز کاری
                     </span>
                   </div>
-                  <strong>{money(selected.price)}</strong>
+                  <strong>{money(total)}</strong>
                 </div>
               </div>
               <button className="action" disabled={busy || !cart} onClick={add}>
@@ -328,7 +561,9 @@ function Configure({ product: p }: { product: Product }) {
                   ? "در حال انتقال…"
                   : added
                     ? "مشاهده سبد خرید"
-                    : "افزودن به سبد خرید"}
+                    : existing
+                      ? "به‌روزرسانی تعداد در سبد خرید"
+                      : "افزودن به سبد خرید"}
               </button>
             </>
           )}
@@ -340,7 +575,8 @@ function Configure({ product: p }: { product: Product }) {
           title={p.title}
           fields={all}
           rows={p.variants}
-          selected={selected}
+          selected={invalid ? undefined : selected}
+          quantity={band ? quantity : undefined}
           busy={busy}
           onPick={pickRow}
         />

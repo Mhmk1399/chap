@@ -1,3 +1,4 @@
+import { claimSchema } from "./production";
 import { Schema } from "mongoose";
 import type { Step, Journey } from "@/lib/journey";
 const question = new Schema(
@@ -10,6 +11,20 @@ const question = new Schema(
   { _id: false },
 );
 const base = {
+  action: { type: String, enum: ["payment", "artwork"] },
+  artwork: {
+    type: new Schema(
+      {
+        productionRole: String,
+        designRole: String,
+        aiFee: Number,
+        designFee: Number,
+      },
+      { _id: false },
+    ),
+    default: undefined,
+  },
+  roleKey: String,
   customerApproval: Boolean,
   rejectTo: Number,
   smsEnabled: Boolean,
@@ -41,9 +56,14 @@ const files = {
 const instance = new Schema(
   {
     ...base,
+    choice: { type: String, enum: ["ready", "ai", "design"] },
+    processingAt: String,
+    claim: claimSchema,
     submittedAt: String,
     completedAt: String,
     files,
+    note: String,
+    reviewNote: String,
     answers: { type: [String], default: undefined },
   },
   { _id: false },
@@ -52,6 +72,8 @@ const entry = new Schema(
   {
     index: Number,
     completedAt: String,
+    note: String,
+    reviewNote: String,
     answers: { type: [String], default: undefined },
     files,
   },

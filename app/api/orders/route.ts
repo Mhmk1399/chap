@@ -1,3 +1,4 @@
+import { settlePaymentSteps } from "@/lib/payment-steps";
 import { visibleJourneys } from "@/lib/journey";
 import { checkout, endpoint, input, Problem } from "@/lib/shop";
 import { checkoutOptions } from "@/lib/checkout";
@@ -20,6 +21,15 @@ export function GET(req: Request) {
       ).lean());
     if (!order) throw new Problem("این سفارش در دسترس نیست.", 404);
     const paid = await Payment.exists({ order: order._id, status: "paid" });
+    if (
+      paid &&
+      order.journeys?.some((j) =>
+        j.steps.some((s) => s.action === "payment" && !s.completedAt),
+      )
+    ) {
+      const refreshed = await settlePaymentSteps(order._id);
+      if (refreshed) order.journeys = refreshed.journeys;
+    }
     return {
       number,
       total: order.total,

@@ -30,6 +30,12 @@ const pending = {
 export async function issue(number: string) {
   const order = await Order.findOne({ number, ...pending }).lean();
   if (!order) throw new Problem("درخواست باز برای این سفارش پیدا نشد.", 409);
+  if (
+    order.journeys?.some((j) =>
+      j.steps.some((s) => s.artwork && !s.completedAt),
+    )
+  )
+    throw new Problem("ابتدا هزینه فایل و طراحی باید مشخص شود.", 409);
   const seller = await getSeller();
   if (!seller)
     throw new Problem(

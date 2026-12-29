@@ -6,6 +6,8 @@ import { PriceHint } from "./price-guide";
 import { checkAmount } from "@/lib/pricing";
 import {
   neutral,
+  AmountOptions,
+  changeMethod,
   numeric,
   ruleKey,
   type Adjustment,
@@ -21,10 +23,17 @@ function effect(rule: Adjustment) {
   return (
     (n > 0 ? "+" : "−") +
     fa(Math.abs(n)) +
-    (rule.kind === "fixed" ? " تومان" : "٪")
+    (rule.kind === "unit"
+      ? " تومان / عدد"
+      : rule.kind === "order"
+        ? " تومان / سفارش"
+        : rule.kind === "fixed"
+          ? " تومان"
+          : "٪")
   );
 }
 export function OptionList({
+  ranged,
   shared,
   settings,
   field,
@@ -33,6 +42,7 @@ export function OptionList({
   values,
   change,
 }: {
+  ranged: boolean;
   shared: boolean;
   field: string;
   settings: Settings;
@@ -130,8 +140,10 @@ export function OptionList({
       </div>
       {settings.formula && shared && (
         <small>
-          این مبلغ برای همه تیراژهاست. در مرحله ۴ می‌توانید برای هر تیراژ مبلغ
-          جدا تعیین کنید.
+          {ranged
+            ? "حالت خودکار در بازه برای هر عدد و در تعداد ثابت برای کل تیراژ است. "
+            : "این مبلغ برای همه تیراژهاست. "}
+          برای تعیین هزینه جداگانه، تب قیمت‌گذاری را باز کنید.
         </small>
       )}
       {!settings.formula && (
@@ -181,17 +193,17 @@ export function OptionList({
                 value={rule.kind}
                 onChange={(e) => {
                   const kind = e.target.value as Adjustment["kind"];
-                  setPrice({ kind, amount: kind === "multiplier" ? "1" : "0" });
+                  setPrice(changeMethod(rule, kind));
                 }}
               >
-                <option value="fixed">مبلغ ثابت</option>
+                <AmountOptions />
                 <option value="percent">درصد</option>
                 <option value="multiplier">ضریب</option>
               </select>
             </label>
             <label>
               اثر قیمت{" "}
-              {rule.kind === "fixed"
+              {["fixed", "unit", "order"].includes(rule.kind)
                 ? "(تومان)"
                 : rule.kind === "percent"
                   ? "(٪)"

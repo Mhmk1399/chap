@@ -1,9 +1,19 @@
 "use client";
+import { parseRange } from "@/lib/run-range";
 import { quantityField } from "@/lib/print-quantity";
-import { useRef, useState } from "react";
+import { useImperativeHandle, useRef, useState } from "react";
 import { PriceHint, CombinationPreview } from "./price-guide";
-import { Calculator, PenLine } from "lucide-react";
-import { compilePricing, validatePricing } from "@/lib/pricing";
+import {
+  Calculator,
+  PenLine,
+  Download,
+  Upload,
+  Table2,
+  Clock3,
+  Eye,
+  CircleHelp,
+} from "lucide-react";
+import { compileQuote, validatePricing } from "@/lib/pricing";
 import { money, fa } from "@/components/store";
 import type { OptionField, PriceRule, Pricing } from "@/lib/types";
 import type { Rate } from "./product-rates";
@@ -12,6 +22,31 @@ import "./price-editor.css";
 export type Adjustment = { kind: PriceRule["kind"]; amount: string };
 export const ruleKey = (field: string, value: string) =>
   JSON.stringify([field, value]);
+export function changeMethod(
+  previous: Adjustment,
+  kind: Adjustment["kind"],
+): Adjustment {
+  const monetary = (k: Adjustment["kind"]) =>
+    k === "fixed" || k === "unit" || k === "order";
+  return {
+    kind,
+    amount:
+      monetary(previous.kind) && monetary(kind)
+        ? previous.amount
+        : kind === "multiplier"
+          ? "1"
+          : "0",
+  };
+}
+export function AmountOptions({ compact = false }: { compact?: boolean }) {
+  return (
+    <>
+      <option value="fixed">{compact ? "خودکار" : "تومان · خودکار"}</option>
+      <option value="unit">{compact ? "هر عدد" : "تومان · هر عدد"}</option>
+      <option value="order">{compact ? "کل سفارش" : "تومان · کل سفارش"}</option>
+    </>
+  );
+}
 export const neutral: Adjustment = { kind: "fixed", amount: "0" };
 export function numeric(input: string) {
   const clean = input
@@ -157,10 +192,11 @@ export function quote(settings: Settings, fields: OptionField[], rows: Rate[]) {
         : { base: numeric(settings.base), rules },
       fields,
     );
-    const calculate = compilePricing(result.pricing);
+    const calculate = compileQuote(result.pricing);
     result.rows = rows.map((r, i) => {
       try {
-        return { ...r, price: String(calculate(r.options)) };
+        const { price, flatFee } = calculate(r.options);
+        return { ...r, flatFee, price: String(price) };
       } catch (e) {
         if (r.active !== false && !result.error)
           result.error = "ردیف " + fa(i + 1) + " · " + (e as Error).message;
@@ -175,6 +211,8 @@ export function quote(settings: Settings, fields: OptionField[], rows: Rate[]) {
 }
 
 export function PriceEditor({
+  viewRef,
+  children,
   settings,
   fields,
   result,
@@ -183,6 +221,8 @@ export function PriceEditor({
   readOnly = false,
   slug,
 }: {
+  viewRef?: React.Ref<(view: "prices" | "times") => void>;
+  children?: React.ReactNode;
   slug: string;
   settings: Settings;
   fields: OptionField[];
@@ -193,24 +233,47 @@ export function PriceEditor({
 }) {
   const { formula, setBase } = settings;
   const quantity = quantityField(fields);
+  const ranged = quantity?.values.some((value) => !!parseRange(value));
   const run = settings.tiered ? quantity : undefined;
   const { base, rules, edit } = settings;
   const [focused, setFocused] = useState("");
+  const [view, setView] = useState<"prices" | "times" | "preview">("prices");
+  useImperativeHandle(viewRef, () => setView, []);
+  const canPreview = !!fields.length && !!result.rows.length;
+  const current =
+    !formula ||
+    (view === "preview" && !canPreview) ||
+    (view === "times" && !children)
+      ? "prices"
+      : view;
+
   const totals = result.rows
     .filter((r) => r.active !== false && r.price)
     .map((r) => Number(r.price));
   return (
     <div className="panel tariff">
       <div className="bar">
-        <h2>{numbered && <i>۴</i>}روش قیمت‌گذاری</h2>
-        {readOnly ? (
+        <h2>
+          {numbered && <i>۴</i>}
+          قیمت‌گذاری
+        </h2>
+        {ranged ? (
+          <span className="pill">
+            {fa(run?.values.length ?? 0)} تیراژ · نرخ بازه‌ای
+          </span>
+        ) : readOnly ? (
           <span className="pill">{formula ? "براساس گزینه‌ها" : "دستی"}</span>
         ) : (
           <div className="tariff-switch">
             <button
               type="button"
               aria-pressed={formula}
-              onClick={() => !formula && onMode(true)}
+              onClick={() => {
+                if (!formula) {
+                  setView("prices");
+                  onMode(true);
+                }
+              }}
             >
               <Calculator />
               بر اساس گزینه‌ها
@@ -226,160 +289,194 @@ export function PriceEditor({
           </div>
         )}
       </div>
-      {formula ? (
+      {formula && (
         <>
-          {" "}
-          <fieldset disabled={readOnly}>
-            {quantity && (
-              <div className="tariff-switch">
+          {(!!children || canPreview) && (
+            <div
+              className="pricing-views"
+              role="group"
+              aria-label="نمای قیمت‌گذاری"
+            >
+              <button
+                type="button"
+                aria-pressed={current === "prices"}
+                onClick={() => setView("prices")}
+              >
+                <Table2 />
+                تعیین قیمت
+              </button>
+              {children && (
                 <button
                   type="button"
-                  aria-pressed={!!run}
-                  onClick={() => settings.setTiered(true)}
+                  aria-pressed={current === "times"}
+                  onClick={() => setView("times")}
                 >
-                  قیمت جدا برای هر تیراژ
+                  <Clock3 />
+                  {numbered ? "زمان و وضعیت" : "زمان چاپ"}
                 </button>
+              )}
+              {canPreview && (
                 <button
                   type="button"
-                  aria-pressed={!run}
-                  onClick={() => settings.setTiered(false)}
+                  aria-pressed={current === "preview"}
+                  onClick={() => setView("preview")}
                 >
-                  پایه مشترک
+                  <Eye />
+                  آزمایش قیمت
                 </button>
-              </div>
-            )}
+              )}
+            </div>
+          )}
+          <div hidden={current !== "prices"}>
+            <fieldset disabled={readOnly}>
+              {quantity && !ranged && (
+                <div className="tariff-switch">
+                  <button
+                    type="button"
+                    aria-pressed={!!run}
+                    onClick={() => settings.setTiered(true)}
+                  >
+                    قیمت جدا برای هر تیراژ
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!run}
+                    onClick={() => settings.setTiered(false)}
+                  >
+                    پایه مشترک
+                  </button>
+                </div>
+              )}
+            </fieldset>
             {run && (
               <PriceMatrix
+                readOnly={readOnly}
                 slug={slug}
                 run={run}
                 fields={fields}
                 settings={settings}
               />
             )}
-            <div className="tariff-top">
-              {run ? (
-                <strong>{fa(run.values.length)} تیراژ</strong>
-              ) : (
-                <label>
-                  قیمت پایه (تومان)
-                  <input
-                    dir="ltr"
-                    inputMode="numeric"
-                    placeholder="100000"
-                    value={base}
-                    onChange={(e) => setBase(e.target.value)}
-                  />
-                </label>
-              )}
-              <div aria-live="polite">
-                <small>کمترین قیمت فعال</small>
-                <strong>
-                  {totals.length ? money(Math.min(...totals)) : "—"}
-                </strong>
-              </div>
-              <div>
-                <small>بیشترین قیمت فعال</small>
-                <strong>
-                  {totals.length ? money(Math.max(...totals)) : "—"}
-                </strong>
-              </div>
-            </div>
-            {!run && (
-              <p>
-                قیمت پایه را برای کل تیراژ مرجع وارد کنید. مثلاً اگر مبنا ۵۰۰
-                عدد است، ضریب آن را ۱ بگذارید. اگر ۱۰۰۰ عدد ۸۰٪ گران‌تر است،
-                ضریب آن را ۱٫۸ بگذارید.
-              </p>
-            )}
-          </fieldset>
-          <CombinationPreview
-            fields={fields}
-            rows={result.rows}
-            pricing={result.pricing}
-          />
-          <fieldset disabled={readOnly}>
-            <p>
-              ابتدا مبلغ‌های ثابت جمع می‌شوند، سپس مجموع درصدها و در آخر ضریب‌ها
-              اعمال می‌شوند. قیمت نهایی یک بار به تومان گرد می‌شود.
-            </p>
-            {!run &&
-              fields.map((f) => (
-                <div className="tariff-group" key={f.name}>
-                  <h3>{f.name}</h3>
-                  {f.values.map((v) => {
-                    const key = ruleKey(f.name, v);
-                    const { kind, amount } = rules[key] ?? neutral;
-                    const title = f.name + " · " + v;
-                    return (
-                      <div
-                        key={key}
-                        className="tariff-line"
-                        onFocus={() => setFocused(key)}
-                      >
-                        <span>{v}</span>
-                        <select
-                          aria-label={"نوع تغییر " + title}
-                          value={kind}
-                          onChange={(e) => {
-                            const k = e.target.value as Adjustment["kind"];
-                            edit(key, {
-                              kind: k,
-                              amount: k === "multiplier" ? "1" : "0",
-                            });
-                          }}
-                        >
-                          <option value="fixed">مبلغ ثابت (تومان)</option>
-                          <option value="percent">درصد</option>
-                          <option value="multiplier">ضریب</option>
-                        </select>
-                        <input
-                          aria-label={"مقدار " + title}
-                          dir="ltr"
-                          value={amount}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) =>
-                            edit(key, { kind, amount: e.target.value })
-                          }
-                        />
-                        {focused === key && (
-                          <PriceHint
-                            kind={kind}
-                            amount={numeric(amount)}
-                            base={numeric(base)}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
+            <fieldset disabled={readOnly}>
+              {!ranged && (
+                <div className="tariff-top">
+                  {run ? (
+                    <strong>{fa(run.values.length)} تیراژ</strong>
+                  ) : (
+                    <label>
+                      قیمت پایه (تومان)
+                      <input
+                        dir="ltr"
+                        inputMode="numeric"
+                        data-base-price
+                        placeholder="100000"
+                        value={base}
+                        onChange={(e) => setBase(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <div aria-live="polite">
+                    <small>کمترین قیمت فعال</small>
+                    <strong>
+                      {totals.length ? money(Math.min(...totals)) : "—"}
+                    </strong>
+                  </div>
+                  <div>
+                    <small>بیشترین قیمت فعال</small>
+                    <strong>
+                      {totals.length ? money(Math.max(...totals)) : "—"}
+                    </strong>
+                  </div>
                 </div>
-              ))}
-            {result.error && (run || base.trim()) && (
-              <div role="alert">{result.error}</div>
-            )}
-          </fieldset>
+              )}
+              {!run && quantity && (
+                <p>
+                  قیمت پایه را برای تیراژ مرجع وارد کنید. برای مثال، ضریب ۱ برای
+                  ۵۰۰ عدد و ۱٫۸ برای ۱۰۰۰ عدد.
+                </p>
+              )}
+              {!run &&
+                fields.map((f) => (
+                  <div className="tariff-group" key={f.name}>
+                    <h3>{f.name}</h3>
+                    {f.values.map((v) => {
+                      const key = ruleKey(f.name, v);
+                      const { kind, amount } = rules[key] ?? neutral;
+                      const title = f.name + " · " + v;
+                      return (
+                        <div
+                          key={key}
+                          className="tariff-line"
+                          onFocus={() => setFocused(key)}
+                        >
+                          <span>{v}</span>
+                          <select
+                            aria-label={"نوع تغییر " + title}
+                            value={kind}
+                            onChange={(e) => {
+                              const k = e.target.value as Adjustment["kind"];
+                              edit(key, changeMethod({ kind, amount }, k));
+                            }}
+                          >
+                            <AmountOptions />
+                            <option value="percent">درصد</option>
+                            <option value="multiplier">ضریب</option>
+                          </select>
+                          <input
+                            aria-label={"مقدار " + title}
+                            dir="ltr"
+                            value={amount}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) =>
+                              edit(key, { kind, amount: e.target.value })
+                            }
+                          />
+                          {focused === key && (
+                            <PriceHint
+                              kind={kind}
+                              amount={numeric(amount)}
+                              base={numeric(base)}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+            </fieldset>
+          </div>
+          <div hidden={current !== "preview"}>
+            <CombinationPreview
+              fields={fields}
+              rows={result.rows}
+              pricing={result.pricing}
+            />
+          </div>
+          {result.error && (run || base.trim()) && (
+            <div role="alert">{result.error}</div>
+          )}
         </>
-      ) : (
-        <p>
-          قیمت هر ترکیب را در ردیف خودش ثبت کنید یا قیمت چند ترکیب را گروهی
-          تغییر دهید.
-        </p>
       )}
+      <div hidden={formula && current !== "times"}>{children}</div>
     </div>
   );
 }
 
 function PriceMatrix({
+  readOnly,
   run,
   fields,
   settings,
   slug,
 }: {
   slug: string;
+  readOnly: boolean;
   run: OptionField;
   fields: OptionField[];
   settings: Settings;
 }) {
-  const columns = fields
+  const ranged = run.values.some((v) => !!parseRange(v));
+  const allColumns = fields
     .filter((f) => f !== run)
     .flatMap((f) =>
       f.values.map((value) => ({
@@ -388,6 +485,12 @@ function PriceMatrix({
         key: ruleKey(f.name, value),
       })),
     );
+  const [group, selectGroup] = useState("");
+  const names = fields.filter((f) => f !== run).map((f) => f.name);
+  const selected = names.includes(group) ? group : "";
+  const columns = selected
+    ? allColumns.filter((c) => c.field === selected)
+    : allColumns;
   const [error, setError] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const [working, setWorking] = useState(false);
@@ -398,7 +501,12 @@ function PriceMatrix({
     setError("");
     setNotice("");
     try {
-      const grid = { slug, field: run.name, values: run.values, columns };
+      const grid = {
+        slug,
+        field: run.name,
+        values: run.values,
+        columns: allColumns,
+      };
       const { exportPrices, importPrices } = await import("@/lib/price-excel");
       if (!input) {
         const bytes = await exportPrices(grid, settings);
@@ -501,6 +609,7 @@ function PriceMatrix({
       <td key={key}>
         <div className="matrix-cell" data-own={!!own}>
           <input
+            disabled={readOnly}
             aria-label={"مقدار " + label}
             dir="ltr"
             inputMode="decimal"
@@ -513,14 +622,19 @@ function PriceMatrix({
             }}
           />
           <select
+            disabled={readOnly}
             aria-label={"نوع تغییر " + label}
             value={kind}
             onChange={(e) => {
-              const kind = e.target.value as Adjustment["kind"];
-              change({ kind, amount: kind === "multiplier" ? "1" : "0" });
+              change(
+                changeMethod(
+                  { kind, amount },
+                  e.target.value as Adjustment["kind"],
+                ),
+              );
             }}
           >
-            <option value="fixed">تومان</option>
+            <AmountOptions compact />
             <option value="percent">٪</option>
             <option value="multiplier">×</option>
           </select>
@@ -531,22 +645,42 @@ function PriceMatrix({
   return (
     <section className="matrix">
       <div className="bar">
-        <h3>قیمت پایه و هزینه گزینه‌ها به تفکیک تیراژ</h3>
+        {names.length > 1 ? (
+          <label className="pricing-filter">
+            ستون‌ها
+            <select
+              aria-label="ستون‌ها"
+              value={selected}
+              onChange={(e) => selectGroup(e.target.value)}
+            >
+              <option value="">همه ویژگی‌ها</option>
+              {names.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <h3>
+            {names.length ? "قیمت پایه و هزینه گزینه‌ها" : "قیمت پایه هر تیراژ"}
+          </h3>
+        )}
         <div className="actions">
           <button
             type="button"
             className="plain"
-            disabled={working}
+            disabled={working || readOnly}
             onClick={() => excel()}
           >
+            <Download />
             خروجی اکسل
           </button>
           <button
             type="button"
-            className="primary"
-            disabled={working}
+            className="plain"
+            disabled={working || readOnly}
             onClick={() => file.current?.click()}
           >
+            <Upload />
             ورود از اکسل
           </button>
           <input
@@ -566,20 +700,38 @@ function PriceMatrix({
       {working && <p role="status">در حال پردازش فایل…</p>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      <small>
-        خروجی همین محصول را ویرایش کنید و با فرمت xlsx برگردانید. مبلغ خالی
-        گزینه به پیش‌فرض برمی‌گردد.
-      </small>
-      <p>
-        قیمت پایه، مبلغ کل چاپ ساده به تومان است. برای گزینه‌های رایگان صفر وارد
-        کنید.
-      </p>
-      {columns.length > 0 && (
-        <p>
-          ردیف پیش‌فرض روی همه تیراژها اعمال می‌شود. خانه‌های آبی مبلغ اختصاصی
-          دارند. برای برگشت به پیش‌فرض، مبلغ را پاک کنید و از خانه خارج شوید.
-        </p>
-      )}
+      <div className="matrix-help">
+        <span>
+          {ranged
+            ? run.values.every((v) => parseRange(v))
+              ? "پایه برای هر عدد است. روش هر گزینه را کنار مبلغ انتخاب کنید."
+              : "بازه‌ها به ازای هر عدد و تیراژ ثابت برای کل سفارش است."
+            : "قیمت پایه برای کل تیراژ و به تومان است."}
+        </span>
+        <details>
+          <summary>
+            <CircleHelp />
+            راهنمای جدول
+          </summary>
+          <p>
+            ردیف پیش‌فرض برای همه تیراژهاست. برای بازگشت از مبلغ اختصاصی به
+            پیش‌فرض، خانه آبی را پاک کنید و از آن خارج شوید.
+          </p>
+          <p>
+            «هر عدد» در تیراژ ضرب می‌شود. «خودکار» در بازه برای هر عدد و در
+            تعداد ثابت برای کل تیراژ است. «کل سفارش» یک بار برای این ردیف محصول،
+            بعد از درصد و ضریب محاسبه می‌شود.
+          </p>
+          <p>
+            اکسل شامل همه ستون‌هاست. فایل خروجی همین محصول را با فرمت xlsx وارد
+            کنید یا فقط مبلغ‌ها را از اولین خانه مقصد بچسبانید. خانه خالی تغییری
+            ایجاد نمی‌کند.
+          </p>
+        </details>
+        {columns.length > 0 && (
+          <span className="swipe-help">برای دیدن ستون‌ها ورق بزنید</span>
+        )}
+      </div>
       <div
         className="matrix-scroll"
         tabIndex={0}
@@ -591,7 +743,7 @@ function PriceMatrix({
             <tr>
               <th scope="col">تیراژ</th>
               <th scope="col">
-                قیمت پایه <small>تومان</small>
+                {ranged ? "مبلغ پایه" : "قیمت پایه"} <small>تومان</small>
               </th>
               {columns.map((c) => (
                 <th key={c.key} scope="col">
@@ -613,13 +765,22 @@ function PriceMatrix({
             )}
             {run.values.map((name, i) => (
               <tr key={name}>
-                <th scope="row">{name}</th>
+                <th scope="row">
+                  {name}
+                  {ranged && (
+                    <small>{parseRange(name) ? "نرخ هر عدد" : "مبلغ کل"}</small>
+                  )}
+                </th>
                 <td>
                   <input
-                    aria-label={"قیمت پایه " + name}
+                    disabled={readOnly}
+                    aria-label={
+                      (parseRange(name) ? "قیمت هر عدد " : "قیمت پایه ") + name
+                    }
                     dir="ltr"
                     inputMode="numeric"
-                    placeholder="مبلغ کل"
+                    data-base-price
+                    placeholder={parseRange(name) ? "هر عدد" : "مبلغ کل"}
                     value={settings.runs.get(name)?.base ?? ""}
                     onFocus={(e) => e.target.select()}
                     onPaste={(e) => paste(e, i, 0)}
@@ -637,10 +798,13 @@ function PriceMatrix({
         </table>
       </div>
 
-      <small>
-        می‌توانید مبلغ‌ها را از اکسل کپی و از اولین خانهٔ مقصد وارد کنید.
-        خانه‌های خالی تغییری نمی‌کنند. تومان مبلغ ثابت است، ٪ درصد و × ضریب است.
-      </small>
+      {columns.length > 0 && (
+        <div className="matrix-key">
+          <span>پیش‌فرض</span>
+          <span>اختصاصی</span>
+          <small>پاک کردن مبلغ اختصاصی، پیش‌فرض را برمی‌گرداند.</small>
+        </div>
+      )}
     </section>
   );
 }

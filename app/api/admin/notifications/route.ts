@@ -4,7 +4,8 @@ import { writable } from "@/lib/access";
 import { activeTurns } from "@/lib/journey-notifications";
 export function GET() {
   return endpoint(async () => {
-    writable(await requireAdmin(), "orders");
-    return activeTurns({ actor: "admin" });
+    const viewer = await requireAdmin();
+    writable(viewer, "orders");
+    return activeTurns({ actor: "admin", viewer });
   });
 }

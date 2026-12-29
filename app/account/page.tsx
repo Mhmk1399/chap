@@ -2,13 +2,14 @@
 import { ProductionProgress } from "./production-progress";
 import { OrderJourney } from "@/components/order-journey";
 import { TurnNotices } from "@/components/turn-notices";
-import { needsAction } from "@/lib/journey";
+import { customerJobs, paymentJobSku, paymentStage } from "@/lib/journey";
 import { BillingInfo, InvoiceLink } from "@/components/billing";
 import { PostTracking } from "@/components/post-tracking";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   CreditCard,
+  ClipboardList,
   Truck,
   RefreshCw,
   Eye,
@@ -56,7 +57,7 @@ export default function AccountPage() {
   const [note, setNote] = useState("");
   const [failure, setFailure] = useState("");
   const [tab, setTab] = useState<
-    "orders" | "payments" | "shipments" | "profile"
+    "orders" | "tasks" | "payments" | "shipments" | "profile"
   >("orders");
   const profile = tab === "profile";
   useEffect(() => {
@@ -137,6 +138,7 @@ export default function AccountPage() {
           {(
             [
               ["orders", "سفارش‌های من", Package],
+              ["tasks", "کارتابل من", ClipboardList],
               ["payments", "پرداخت‌های من", CreditCard],
               ["shipments", "ارسال‌های من", Truck],
               ["profile", "مشخصات و نشانی‌ها", MapPin],
@@ -155,6 +157,20 @@ export default function AccountPage() {
               <Icon />
               {title}
               {key === "orders" && <b>{fa(orders.length)}</b>}
+              {key === "tasks" && (
+                <b>
+                  {fa(
+                    orders.reduce(
+                      (sum, o) =>
+                        sum +
+                        (o.status === "cancelled"
+                          ? 0
+                          : customerJobs(o.journeys).length),
+                      0,
+                    ),
+                  )}
+                </b>
+              )}
             </button>
           ))}
           <button disabled={busy} onClick={() => submit("logout")}>
@@ -172,7 +188,7 @@ export default function AccountPage() {
             setFailure("");
             try {
               setData(await api<AccountData>("account"));
-              setTab("orders");
+              setTab("tasks");
             } catch (e) {
               setFailure(message(e));
             } finally {
@@ -546,7 +562,7 @@ function History({
   orders,
   payment,
 }: {
-  tab: "orders" | "payments" | "shipments";
+  tab: "orders" | "tasks" | "payments" | "shipments";
   refresh: () => Promise<void>;
   busy: boolean;
   orders: CustomerOrder[];
@@ -584,6 +600,18 @@ function History({
       {paying === o.number ? "در حال اتصال…" : "پرداخت " + money(o.total)}
     </button>
   );
+  function payStep(o: CustomerOrder, sku: string) {
+    if (o.paidRef) return <p>پرداخت ثبت شده است.</p>;
+    if (paymentStage(o.journeys) === "waiting")
+      return <p>ابتدا مراحل قبلی سایر اقلام را تکمیل کنید.</p>;
+    if (paymentJobSku(o.journeys) !== sku)
+      return <p>پرداخت مشترک با سایر اقلام این سفارش</p>;
+    return payment && payable(o) ? (
+      payButton(o)
+    ) : (
+      <p>درگاه پرداخت این سفارش در دسترس نیست.</p>
+    );
+  }
   const [query, search] = useState("");
   const [filter, setFilter] = useState("");
   const labels = {
@@ -600,9 +628,11 @@ function History({
           ? "لغو شده"
           : o.payments?.[0]?.status === "expired"
             ? "منقضی"
-            : payable(o) || o.payments?.[0]?.status === "pending"
-              ? "در انتظار پرداخت"
-              : "پرداخت ثبت نشده"
+            : paymentStage(o.journeys) === "waiting"
+              ? "در انتظار تکمیل مراحل"
+              : payable(o) || o.payments?.[0]?.status === "pending"
+                ? "در انتظار پرداخت"
+                : "پرداخت ثبت نشده"
       : statuses[o.status];
   const visible = orders.filter(
     (o) =>
@@ -622,6 +652,44 @@ function History({
       dateStyle: "medium",
       timeStyle: "short",
     });
+  if (tab === "tasks") {
+    const rows = orders.flatMap((o) =>
+      o.status === "cancelled"
+        ? []
+        : customerJobs(o.journeys).map((j) => ({
+            order: o,
+            number: o.number,
+            journey: j,
+          })),
+    );
+    return (
+      <>
+        <div className={s.bar}>
+          <h2>کارتابل من</h2>
+          <button className={s.reload} disabled={busy} onClick={refresh}>
+            <RefreshCw size={16} />
+            تازه‌سازی
+          </button>
+        </div>
+        {!rows.length && (
+          <p className={s.empty}>در حال حاضر مرحله‌ای منتظر پاسخ شما نیست.</p>
+        )}
+        {warning && <p role="alert">{warning}</p>}
+        {rows.map(({ number, journey, order }) => (
+          <section className={s.item} key={number + ":" + journey.sku}>
+            <bdi>{number}</bdi>
+            <OrderJourney
+              number={number}
+              paymentAction={payStep(order, journey.sku)}
+              journey={journey}
+              actor="customer"
+              refresh={refresh}
+            />
+          </section>
+        ))}
+      </>
+    );
+  }
   if (tab !== "orders")
     return (
       <>
@@ -748,7 +816,7 @@ function History({
             <strong>
               {statuses[o.status]}
               {o.status !== "cancelled" &&
-                needsAction(o.journeys, "customer") &&
+                customerJobs(o.journeys).length > 0 &&
                 " · نوبت شما"}
             </strong>
             <ChevronDown size={18} />
@@ -765,7 +833,10 @@ function History({
               )}
             </div>
           )}
-          {(o.review || o.tracking || o.paidRef || (payment && payable(o))) && (
+          {(o.review ||
+            o.tracking ||
+            o.paidRef ||
+            (payment && payable(o) && paymentStage(o.journeys) === "none")) && (
             <div className={s.item}>
               {o.review && <p>بررسی چاپ · {o.review}</p>}
               {o.tracking && (
@@ -776,7 +847,10 @@ function History({
                   پرداخت شد · شماره مرجع <bdi>{o.paidRef}</bdi>
                 </b>
               ) : (
-                payment && payable(o) && payButton(o)
+                payment &&
+                payable(o) &&
+                paymentStage(o.journeys) === "none" &&
+                payButton(o)
               )}
             </div>
           )}
@@ -792,6 +866,7 @@ function History({
                 .map((j) => (
                   <OrderJourney
                     key={j.sku}
+                    paymentAction={payStep(o, j.sku)}
                     number={o.number}
                     journey={j}
                     actor="customer"
@@ -800,6 +875,8 @@ function History({
                   />
                 ))}
               <ProductionProgress
+                number={o.number}
+                sku={i.sku}
                 steps={
                   o.productionProgress?.find((job) => job.sku === i.sku)?.steps
                 }

@@ -1,4 +1,9 @@
-import { roleName, type Journey } from "@/lib/journey";
+import {
+  paymentJobSku,
+  paymentStage,
+  roleName,
+  type Journey,
+} from "@/lib/journey";
 import { OrderJourney } from "@/components/order-journey";
 import { BillingForm } from "./billing";
 import { BillingInfo, InvoiceLink } from "@/components/billing";
@@ -67,6 +72,25 @@ export function Result({
       .then(set)
       .catch((e) => fail(message(e)));
   }, [number]);
+  const stage = paymentStage(result?.journeys);
+  const payButton = (
+    <button
+      className="action"
+      disabled={busy}
+      onClick={async () => {
+        wait(true);
+        fail("");
+        try {
+          await pay(number);
+        } catch (e) {
+          fail(message(e));
+          wait(false);
+        }
+      }}
+    >
+      پرداخت {result && money(result.total)}
+    </button>
+  );
   return (
     <>
       <Steps step={3} />
@@ -94,31 +118,14 @@ export function Result({
                 )}
               </>
             )}
-            {!result.paid && (
+            {!result.paid && stage === "none" && (
               <p>
                 {result.payment
                   ? "پرداخت هنوز تأیید نشده است. می‌توانید دوباره اقدام کنید."
                   : "پرداخت آنلاین در حال حاضر برای این سفارش در دسترس نیست. شماره سفارش را نگه دارید."}
               </p>
             )}
-            {result.payment && (
-              <button
-                className="action"
-                disabled={busy}
-                onClick={async () => {
-                  wait(true);
-                  fail("");
-                  try {
-                    await pay(number);
-                  } catch (e) {
-                    fail(message(e));
-                    wait(false);
-                  }
-                }}
-              >
-                ادامه پرداخت
-              </button>
-            )}
+            {result.payment && stage === "none" && payButton}
           </>
         ) : (
           !error && "در حال بررسی سفارش…"
@@ -130,6 +137,19 @@ export function Result({
         {result?.journeys?.map((j) => (
           <OrderJourney
             key={j.sku}
+            paymentAction={
+              stage === "waiting" ? (
+                <p>ابتدا مراحل قبلی سایر اقلام را تکمیل کنید.</p>
+              ) : result.payment ? (
+                paymentJobSku(result.journeys) === j.sku ? (
+                  payButton
+                ) : (
+                  <p>پرداخت مشترک با سایر اقلام این سفارش</p>
+                )
+              ) : (
+                <p>درگاه پرداخت در دسترس نیست.</p>
+              )
+            }
             number={number}
             journey={j}
             actor="customer"
@@ -233,7 +253,7 @@ export function Checkout({
         const receipt = "/cart?order=" + encodeURIComponent(number);
         window.history.replaceState(null, "", receipt);
 
-        if (config.payment) {
+        if (config.payment && paymentStage(invoice.journeys) === "none") {
           try {
             await pay(number);
             return;
@@ -431,6 +451,9 @@ export function Checkout({
                     <b>{item.title}</b>
                     <strong>{money(item.price)}</strong>
                   </div>
+                  {item.quantity && (
+                    <small>هر عدد {money(item.price / item.quantity)}</small>
+                  )}
                   <p>
                     {Object.entries(item.options)
                       .map(([k, v]) => k + " " + v)
@@ -446,11 +469,21 @@ export function Checkout({
                           {j.steps.map((step, i) => (
                             <li key={i}>
                               {step.title} · {roleName[step.actor]}
-                              {step.actor === "customer"
-                                ? " با تأیید مدیر"
-                                : step.customerApproval
-                                  ? " با تأیید مشتری"
-                                  : ""}
+                              {step.artwork && (
+                                <p>
+                                  فایل آماده بدون هزینه اضافه · بهبود کیفیت{" "}
+                                  {money(step.artwork.aiFee)} · طراحی{" "}
+                                  {money(step.artwork.designFee)}. خدمات انتخابی
+                                  پس از آماده شدن به مبلغ زیر اضافه می‌شود.
+                                </p>
+                              )}
+                              {step.action === "payment"
+                                ? " با تأیید خودکار درگاه"
+                                : step.actor === "customer"
+                                  ? " با تأیید مدیر"
+                                  : step.customerApproval
+                                    ? " با تأیید مشتری"
+                                    : ""}
                             </li>
                           ))}
                         </ol>
@@ -508,9 +541,13 @@ export function Checkout({
           )}
           {invoice && (
             <p>
-              {config?.payment
-                ? "پس از پرداخت، سفارش در صف بررسی چاپ قرار می‌گیرد."
-                : "درگاه آنلاین فعال نیست. سفارش بدون پرداخت و در انتظار بررسی ثبت می‌شود."}
+              {paymentStage(invoice.journeys) !== "none"
+                ? config?.payment
+                  ? "مبلغ کل در مرحله پرداخت سفارش دریافت می‌شود."
+                  : "درگاه غیرفعال است. برای ادامه از مرحله پرداخت، فعال شدن درگاه لازم است."
+                : config?.payment
+                  ? "پس از پرداخت، سفارش در صف بررسی چاپ قرار می‌گیرد."
+                  : "درگاه آنلاین فعال نیست. سفارش بدون پرداخت و در انتظار بررسی ثبت می‌شود."}
             </p>
           )}
           {error && <p role="alert">{error}</p>}
@@ -519,9 +556,11 @@ export function Checkout({
               ? "در حال پردازش…"
               : !invoice
                 ? "مشاهده پیش‌فاکتور"
-                : config?.payment
-                  ? "ثبت سفارش و پرداخت"
-                  : "ثبت سفارش بدون پرداخت"}
+                : paymentStage(invoice.journeys) !== "none"
+                  ? "ثبت سفارش و ادامه مراحل"
+                  : config?.payment
+                    ? "ثبت سفارش و پرداخت"
+                    : "ثبت سفارش بدون پرداخت"}
           </button>
         </aside>
       </form>

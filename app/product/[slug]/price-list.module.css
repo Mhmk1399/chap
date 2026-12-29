@@ -570,3 +570,8 @@
   padding: 2px 8px;
   border-radius: 12px;
 }
+.totalPrice small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}

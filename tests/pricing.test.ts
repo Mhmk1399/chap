@@ -1,6 +1,13 @@
+import { bestPrintRun, comparePrintRuns } from "../lib/print-quantity";
+import { rangeTotal } from "../lib/run-range";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculatePrice, validatePricing } from "../lib/pricing";
+import {
+  calculatePrice,
+  validatePricing,
+  costBreakdown,
+  publicRates,
+} from "../lib/pricing";
 import { parseProduct } from "../lib/admin";
 import { priceCart, Problem } from "../lib/shop";
 import { generateVariants } from "../lib/variants";
@@ -166,5 +173,108 @@ test("separate print runs retain legacy SKUs, options and prices on a round trip
         ],
       }),
     /تیراژها/,
+  );
+});
+
+test("mixed print runs apply fixed surcharges once for a pack and per piece for ranges", () => {
+  const pack = "500 عدد",
+    band = "1000 تا 1500 عدد";
+  const pricing = validatePricing(
+    {
+      base: 0,
+      rules: [],
+      runField: "تیراژ",
+      runs: [
+        {
+          value: pack,
+          base: 450000,
+          rules: [
+            { field: "روکش", value: "براق", kind: "fixed", amount: 20000 },
+          ],
+        },
+        {
+          value: band,
+          base: 10000,
+          rules: [{ field: "روکش", value: "براق", kind: "fixed", amount: 500 }],
+        },
+      ],
+    },
+    [fields[0], { ...fields[2], values: [pack, band] }],
+  );
+  const options = { تیراژ: band, روکش: "براق" };
+  assert.equal(calculatePrice(pricing, { ...options, تیراژ: pack }), 470000);
+  const price = calculatePrice(pricing, options);
+  assert.equal(price, 10500000);
+  assert.equal(
+    rangeTotal({ price, options, sku: "x", days: 1 }, "تیراژ", 1200),
+    12600000,
+  );
+});
+test("unit and one-time amounts work together for exact and ranged quantities", () => {
+  const band = "1000 تا 1500 عدد",
+    pack = "500 عدد";
+  const definitions = [
+    fields[0],
+    fields[1],
+    { ...fields[2], values: [pack, band] },
+  ];
+  const saved = parseProduct({
+    ...product,
+    fields: definitions,
+    variants: generateVariants(definitions),
+    pricing: {
+      base: 0,
+      runField: "تیراژ",
+      rules: [
+        { field: "روکش", value: "براق", kind: "unit", amount: 100 },
+        { field: "برش", value: "گرد", kind: "order", amount: 30001 },
+      ],
+      runs: [
+        { value: pack, base: 500000, rules: [] },
+        { value: band, base: 800, rules: [] },
+      ],
+    },
+  });
+  const [exact, row] = saved.variants.slice(-2);
+  assert.equal(exact.price, 580001);
+  assert.equal(row.price, 930001);
+  assert.equal(rangeTotal(row, "تیراژ", 1200), 1110001);
+  assert.equal(bestPrintRun(definitions, [row], 1110001)?.quantity, 1200);
+  assert.equal(bestPrintRun(definitions, [row], 1110000)?.quantity, 1199);
+  assert.equal(
+    comparePrintRuns(definitions, [row], new Map([[row, 1200]])).get(row)
+      ?.unitPrice,
+    1110001 / 1200,
+  );
+});
+test("visible line amounts reproduce the quote including discounts, percentages and multipliers", () => {
+  const saved = parseProduct(product);
+  saved.costRates = publicRates(pricing, saved);
+  const row = saved.variants.at(-1)!;
+  const detail = costBreakdown(saved, row, 0, row.price)!;
+  assert.equal(detail.base, 100000);
+  assert.deepEqual(
+    detail.charges.map((r) => r.delta),
+    [20000, 12000, 105600],
+  );
+  assert.equal(
+    costBreakdown({ ...saved, costRates: undefined }, row, 0, row.price),
+    null,
+  );
+  assert.equal(costBreakdown(saved, row, 0, row.price + 1), null);
+  const discounted = {
+    ...pricing,
+    rules: pricing.rules.map((r) =>
+      r.kind === "fixed" ? { ...r, amount: -10001 } : r,
+    ),
+  };
+  const offer = parseProduct({ ...product, pricing: discounted });
+  offer.costRates = publicRates(discounted, offer);
+  const item = offer.variants.at(-1)!;
+  const lines = costBreakdown(offer, item, 0, item.price)!;
+  assert.equal(lines.charges[0].delta, -10001);
+  assert.equal(
+    lines.charges.reduce((s, r) => s + r.delta, lines.base),
+    item.price,
   );
 });

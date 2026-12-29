@@ -1,3 +1,5 @@
+import { publicRates } from "./pricing";
+import { parseRange, rangeTotal } from "./run-range";
 import { visibleJourneys } from "@/lib/journey";
 import { productionSnapshot } from "./production";
 import { snapshots } from "./journey-store";
@@ -7,7 +9,7 @@ import { forCalculation } from "./product-runs";
 import { Cart, editable } from "@/models/cart";
 import { recoverCheckout, submitCart } from "./orders";
 import { Categories } from "@/models/category";
-import { publishedProduct, signature } from "./variants";
+import { fieldsFor, publishedProduct, signature } from "./variants";
 import { randomBytes } from "node:crypto";
 
 import { Products } from "@/models/product";
@@ -20,13 +22,14 @@ import { getAccount, addresses } from "./account";
 import { Artworks } from "@/models/artwork";
 import { Problem } from "./http";
 export { Problem, input, endpoint } from "./http";
-export async function listings() {
+export async function listings(includeRates = false) {
   const labels = new Map(
     (await Categories.find().lean()).map((c) => [c.id, c.title]),
   );
   const products = await Products.find(
     { active: true },
-    "-_id slug title category description images fields printRuns variants pricing.runs.value pricing.runs.base",
+    "-_id slug title category description images fields printRuns variants " +
+      (includeRates ? "pricing" : "pricing.runs.value pricing.runs.base"),
   )
     .sort({ _id: 1 })
     .lean();
@@ -43,17 +46,43 @@ export async function listings() {
         .filter((r) => active.has(r.value))
         .map(({ value, base }) => ({ value, base }));
     }
+    if (includeRates && pricing)
+      published.costRates = publicRates(pricing, published);
     return [published];
   });
 }
 
-export function priceCart(products: Product[], skus: string[]) {
-  const items = skus.map((sku) => {
+export function priceCart(
+  products: Product[],
+  skus: string[],
+  quantities: unknown[] = [],
+) {
+  const items: CartItem[] = skus.map((sku, i) => {
     const product = products.find((p) => p.variants.some((v) => v.sku === sku));
     const variant = product?.variants.find((v) => v.sku === sku);
     if (!product || !variant || variant.active === false)
       throw new Problem("این ترکیب در حال حاضر موجود نیست.", 409);
-    return { slug: product.slug, title: product.title, ...variant };
+    const item = { slug: product.slug, title: product.title, ...variant };
+    delete item.flatFee;
+    const name = quantityField(fieldsFor(product))?.name;
+    const quantity = quantities[i];
+    if (!name || !parseRange(variant.options[name] ?? "")) {
+      if (quantity !== undefined)
+        throw new Problem("برای این تعرفه تعداد ثابت است.");
+      return item;
+    }
+    if (typeof quantity !== "number")
+      throw new Problem("تعداد دقیق سفارش را وارد کنید.");
+    try {
+      return {
+        ...item,
+        quantity,
+        price: rangeTotal(variant, name, quantity),
+        options: { ...variant.options, [name]: quantity + " عدد" },
+      };
+    } catch {
+      throw new Problem("تعداد واردشده با بازهٔ این تعرفه مطابقت ندارد.");
+    }
   });
   return summarize(items);
 }
@@ -62,7 +91,44 @@ function summarize(items: CartItem[]) {
   return { items, total: items.reduce((sum, item) => sum + item.price, 0) };
 }
 
-export async function cart(action: "read" | "add" | "remove", sku?: unknown) {
+export async function storeCartItem(key: string, item: CartItem) {
+  const filter = { owner: key, ...editable };
+  await Cart.updateOne(
+    filter,
+    { $setOnInsert: { owner: key } },
+    { upsert: true },
+  );
+  if (item.quantity !== undefined) {
+    // Keep artwork attached to the same SKU when changing the count.
+    const updated = await Cart.updateOne(
+      { ...filter, "items.sku": item.sku },
+      {
+        $set: {
+          "items.$.quantity": item.quantity,
+          "items.$.price": item.price,
+          "items.$.options": item.options,
+          "items.$.days": item.days,
+          "items.$.slug": item.slug,
+          "items.$.title": item.title,
+        },
+        $inc: { revision: 1 },
+      },
+      { runValidators: true },
+    );
+    if (updated.matchedCount) return;
+  }
+  await Cart.updateOne(
+    { ...filter, "items.sku": { $ne: item.sku } },
+    { $push: { items: item }, $inc: { revision: 1 } },
+    { runValidators: true },
+  );
+}
+
+export async function cart(
+  action: "read" | "add" | "remove",
+  sku?: unknown,
+  quantity?: unknown,
+) {
   if (
     action !== "read" &&
     (typeof sku !== "string" || !sku || sku.length > 120)
@@ -75,17 +141,8 @@ export async function cart(action: "read" | "add" | "remove", sku?: unknown) {
   if (action === "add") {
     const {
       items: [item],
-    } = priceCart(await listings(), [sku as string]);
-    await Cart.updateOne(
-      filter,
-      { $setOnInsert: { owner: key } },
-      { upsert: true },
-    );
-    await Cart.updateOne(
-      { ...filter, "items.sku": { $ne: sku } },
-      { $push: { items: item }, $inc: { revision: 1 } },
-      { runValidators: true },
-    );
+    } = priceCart(await listings(), [sku as string], [quantity]);
+    await storeCartItem(key, item);
   }
   if (action === "remove") {
     const before = await Cart.findOneAndUpdate(filter, {
@@ -132,6 +189,7 @@ export async function checkout(data: Record<string, unknown>) {
   const { items, total } = priceCart(
     await listings(),
     draft.items.map((i) => i.sku),
+    draft.items.map((i) => i.quantity),
   );
   if (
     total !== data.total ||

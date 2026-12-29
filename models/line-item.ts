@@ -18,6 +18,8 @@ export const variant = {
 export const itemSchema = new Schema<CartItem>(
   {
     ...variant,
+    serviceFee: Number,
+    quantity: { ...integer, required: false },
     title: required,
     slug: required,
     files: { type: [fileInfoSchema], default: undefined },

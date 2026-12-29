@@ -1,3 +1,5 @@
+import { payable } from "./delivery";
+import { settlePaymentSteps } from "./payment-steps";
 import { issueAfterPayment } from "./invoices";
 import { Order } from "@/models/order";
 import { Payment } from "@/models/payment";
@@ -22,20 +24,16 @@ export async function beginForOwner(key: string, number: unknown) {
   if (!config) throw new Problem("درگاه فعال نیست.", 503);
   if (typeof number !== "string" || !/^CH-[0-9A-F]{12}$/.test(number))
     throw new Problem("شماره نامعتبر است.");
-  const filter = {
-    number,
-    owner: key,
-    $or: [
-      { status: "confirmed" },
-      { status: "pending", "delivery.method": { $exists: true } },
-    ],
-  };
+  const filter = { number, owner: key };
   const order = await Order.findOne(filter).lean();
   const conflict = () =>
     new Problem("سفارش قابل پرداخت نیست یا تغییر کرده است.", 409);
-  if (!order) throw conflict();
+  if (!order || !payable(order)) throw conflict();
   const paid = { order: order._id, status: "paid" };
-  if (await Payment.exists(paid)) throw conflict();
+  if (await Payment.exists(paid)) {
+    await settlePaymentSteps(order._id);
+    throw conflict();
+  }
   const pending = await Payment.findOne({
     order: order._id,
     status: "pending",
@@ -88,6 +86,7 @@ export async function verifyPayment(authority: string) {
   const payment = await Payment.findOne({ authority }).lean();
   if (!payment) return false;
   if (payment.status === "paid") {
+    await settlePaymentSteps(payment.order);
     await issueAfterPayment(payment.order);
     return true;
   }
@@ -106,6 +105,9 @@ export async function verifyPayment(authority: string) {
   const paid =
     !!result.modifiedCount ||
     !!(await Payment.exists({ _id: payment._id, status: "paid", paidRef }));
-  if (paid) await issueAfterPayment(payment.order);
+  if (paid) {
+    await settlePaymentSteps(payment.order);
+    await issueAfterPayment(payment.order);
+  }
   return paid;
 }

@@ -1,7 +1,11 @@
-import { ArrowUp, ArrowDown, Plus, Trash2 } from "lucide-react";
+import { StepAccordion, useStepKeys } from "./step-accordion";
+import { StepRoleSelect } from "./step-role";
+import { ArrowUp, ArrowDown, Plus, Trash2, CreditCard } from "lucide-react";
 import { useRef } from "react";
 import {
   defaultSms,
+  artworkStep,
+  paymentStep,
   smsDefaults,
   smsLabels,
   requiresApproval,
@@ -50,22 +54,31 @@ function actions(
   );
 }
 export function JourneyEditor({
+  roles = [],
+  aiReady,
+  paymentReady,
   smsReady,
   steps,
   set,
   disabled,
 }: {
+  roles?: import("@/lib/admin-types").StepRole[];
+  aiReady?: boolean;
+  paymentReady?: boolean;
   smsReady?: boolean;
   steps: Step[];
   set: (next: Step[]) => void;
   disabled: boolean;
 }) {
+  const { keys, reorder } = useStepKeys(steps);
   const root = useRef<HTMLFieldSetElement>(null);
   function focus(key: string) {
     requestAnimationFrame(() => {
       const el = root.current?.querySelector<HTMLInputElement>(
         '[data-focus="' + key + '"]',
       );
+      const panel = el?.closest("details");
+      if (panel) panel.open = true;
       el?.focus({ preventScroll: true });
       el?.scrollIntoView({ block: "center" });
     });
@@ -74,6 +87,13 @@ export function JourneyEditor({
     set(steps.map((step, n) => (i === n ? { ...step, ...update } : step)));
   }
   function rearrange(next: Step[]) {
+    if (
+      next.findIndex((s) => s.artwork) >= 0 &&
+      next.findIndex((s) => s.action === "payment") <=
+        next.findIndex((s) => s.artwork)
+    )
+      return alert("پرداخت باید بعد از فایل و طراحی باشد.");
+
     const updated = next.map((s, i) => {
       if (s.rejectTo === undefined) return s;
       const target = next.indexOf(steps[s.rejectTo]);
@@ -84,10 +104,15 @@ export function JourneyEditor({
       return alert(
         "این تغییر مسیر برگشت را نامعتبر می‌کند. ابتدا مقصد رد را تغییر دهید یا مرحله را به حالت عادی برگردانید.",
       );
+    reorder(next);
     set(updated as Step[]);
   }
+  const hasPayment = steps.some((s) => s.action === "payment");
   function add() {
-    set([...steps, { title: "", hint: "", actor: "customer", fields: [] }]);
+    rearrange([
+      ...steps,
+      { title: "", hint: "", actor: "customer", fields: [] },
+    ]);
     focus(String(steps.length));
   }
   return (
@@ -108,6 +133,157 @@ export function JourneyEditor({
         </div>
       )}
       {steps.map((step, i) => {
+        const description = (
+          <label>
+            توضیحات و راهنمای مرحله (اختیاری)
+            <textarea
+              rows={3}
+              maxLength={1000}
+              placeholder="مراحل انجام کار، نکات مهم و نتیجه مورد انتظار"
+              value={step.hint}
+              onChange={(e) => patch(i, { hint: e.target.value })}
+            />
+            <small>مشتری و مسئول انجام مرحله این متن را می‌بینند.</small>
+          </label>
+        );
+        const previous = steps.slice(0, i).findLastIndex((s) => !s.action);
+        if (step.artwork) {
+          const config = step.artwork;
+          return (
+            <StepAccordion
+              key={keys[i]}
+              count={steps.length}
+              move={disabled ? undefined : (j) => rearrange(move(steps, i, j))}
+              index={i}
+              step={step}
+              roles={roles}
+            >
+              <div className="bar">
+                <h3>مرحله {fa(i)} · فایل و طراحی</h3>
+                {actions(
+                  "مرحله " + fa(i),
+                  i,
+                  steps.length,
+                  (j) => rearrange(move(steps, i, j)),
+                  () => {
+                    if (confirm("مرحله فایل و طراحی حذف شود؟"))
+                      rearrange(steps.filter((_, k) => k !== i));
+                  },
+                )}
+              </div>
+              {description}
+              <p>
+                مشتری یکی از سه مسیر را انتخاب می‌کند. فایل آماده با تأیید
+                کارشناس رایگان است. برای دو مسیر دیگر، هزینه یک بار برای هر ردیف
+                سفارش به مبلغ چاپ اضافه می‌شود.
+              </p>
+              {(["productionRole", "designRole"] as const).map((key, k) => {
+                const fee = k ? "designFee" : "aiFee";
+                return (
+                  <div key={key} className={s.sample}>
+                    <label>
+                      {k
+                        ? "طراح مسئول تحویل طرح"
+                        : "کارشناس تولید برای تأیید فایل آماده یا ارسال به هوش مصنوعی"}
+                      <select
+                        required
+                        value={config[key]}
+                        onChange={(e) =>
+                          patch(i, {
+                            artwork: { ...config, [key]: e.target.value },
+                          })
+                        }
+                      >
+                        <option value="">انتخاب نقش مسئول</option>
+                        {roles
+                          .filter((r) => r.journey)
+                          .map((r) => (
+                            <option key={r.key} value={r.key}>
+                              {r.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label>
+                      {k ? "هزینه طراحی" : "هزینه بهبود کیفیت"} (تومان)
+                      <input
+                        required
+                        type="number"
+                        min={1}
+                        max={1000000000}
+                        value={config[fee] || ""}
+                        onChange={(e) =>
+                          patch(i, {
+                            artwork: {
+                              ...config,
+                              [fee]: Number(e.target.value),
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                );
+              })}
+              <small>
+                نقش مسئول باید مجوز مدیریت سفارش‌ها یا کارتابل داشته باشد.
+                پرداخت باید بعد از این مرحله باشد.
+              </small>
+              {aiReady === false && (
+                <p role="alert">
+                  هوک بهبود کیفیت تنظیم نشده است. پیش از پذیرش سفارش،
+                  ARTWORK_AI_HOOK_URL را تنظیم کنید.
+                </p>
+              )}
+            </StepAccordion>
+          );
+        }
+        if (step.action === "payment")
+          return (
+            <StepAccordion
+              key={keys[i]}
+              count={steps.length}
+              move={disabled ? undefined : (j) => rearrange(move(steps, i, j))}
+              index={i}
+              step={step}
+              roles={roles}
+            >
+              <div className="bar">
+                <h3>مرحله {fa(i)} · پرداخت سفارش</h3>
+                {actions(
+                  "مرحله " + fa(i),
+                  i,
+                  steps.length,
+                  (j) => rearrange(move(steps, i, j)),
+                  () => {
+                    if (confirm("مرحله پرداخت حذف شود؟"))
+                      rearrange(steps.filter((_, k) => k !== i));
+                  },
+                )}
+              </div>
+              {description}
+              <div className={s.sample}>
+                <strong>
+                  <CreditCard size={18} /> عملیات ثابت · تأیید خودکار درگاه
+                </strong>
+                <p>
+                  مشتری مبلغ کامل سفارش را در این مرحله می‌پردازد. برای سفارش
+                  چندمحصولی، پرداخت پس از رسیدن همه اقلام دارای این مرحله به
+                  نوبت پرداخت فعال می‌شود.
+                </p>
+                {paymentReady === false && (
+                  <p role="alert">
+                    درگاه زرین‌پال تنظیم نشده است. سفارش در این مرحله منتظر فعال
+                    شدن درگاه می‌ماند.
+                  </p>
+                )}
+                <small>
+                  این مرحله فرم و تأیید دستی ندارد. برای تغییر زمان پرداخت، از
+                  فلش‌های جابه‌جایی استفاده کنید.
+                </small>
+              </div>
+            </StepAccordion>
+          );
         const change = (j: number, update: Partial<Question>) =>
           patch(i, {
             fields: step.fields.map((f, n) =>
@@ -115,7 +291,14 @@ export function JourneyEditor({
             ),
           });
         return (
-          <section className={s.step} key={i}>
+          <StepAccordion
+            key={keys[i]}
+            count={steps.length}
+            move={disabled ? undefined : (j) => rearrange(move(steps, i, j))}
+            index={i}
+            step={step}
+            roles={roles}
+          >
             <div className="bar">
               <h3>مرحله {fa(i)}</h3>
               {actions(
@@ -154,15 +337,14 @@ export function JourneyEditor({
                 </select>
               </label>
             </div>
-            <label>
-              راهنمای مرحله (اختیاری)
-              <textarea
-                rows={2}
-                maxLength={600}
-                value={step.hint}
-                onChange={(e) => patch(i, { hint: e.target.value })}
-              />
-            </label>
+            <StepRoleSelect
+              kind="journey"
+              roles={roles}
+              value={step.roleKey}
+              review={step.actor === "customer"}
+              change={(roleKey) => patch(i, { roleKey })}
+            />
+            {description}
             {step.actor === "admin" ? (
               <label className={s.check}>
                 <input
@@ -193,12 +375,13 @@ export function JourneyEditor({
                   value={step.rejectTo === undefined ? "normal" : "review"}
                   onChange={(e) =>
                     patch(i, {
-                      rejectTo: e.target.value === "review" ? i - 1 : undefined,
+                      rejectTo:
+                        e.target.value === "review" ? previous : undefined,
                     })
                   }
                 >
                   <option value="normal">تکمیل عادی</option>
-                  <option value="review" disabled={!i}>
+                  <option value="review" disabled={previous < 0}>
                     تأیید یا رد با توضیح
                   </option>
                 </select>
@@ -212,12 +395,14 @@ export function JourneyEditor({
                       patch(i, { rejectTo: Number(e.target.value) })
                     }
                   >
-                    {steps.slice(0, i).map((prior, k) => (
-                      <option key={k} value={k}>
-                        {fa(k)} · {prior.title || "بدون عنوان"} ·{" "}
-                        {prior.actor === "admin" ? "مدیر" : "مشتری"}
-                      </option>
-                    ))}
+                    {steps.slice(0, i).map((prior, k) =>
+                      prior.action ? null : (
+                        <option key={k} value={k}>
+                          {fa(k)} · {prior.title || "بدون عنوان"} ·{" "}
+                          {prior.actor === "admin" ? "مدیر" : "مشتری"}
+                        </option>
+                      ),
+                    )}
                   </select>
                 </label>
               )}
@@ -488,13 +673,58 @@ export function JourneyEditor({
               <Plus size={16} />
               افزودن فیلد
             </button>
-          </section>
+          </StepAccordion>
         );
       })}
-      <button type="button" disabled={steps.length >= 30} onClick={add}>
-        <Plus size={17} />
-        افزودن مرحله
-      </button>
+      <div className="actions">
+        {" "}
+        <button
+          type="button"
+          disabled={
+            steps.some((s) => s.artwork) ||
+            steps.length > (hasPayment ? 29 : 28)
+          }
+          onClick={() => {
+            const next = hasPayment ? [...steps] : [...steps, paymentStep()];
+            const i = next.findIndex((s) => s.action === "payment");
+            next.splice(
+              i,
+              0,
+              artworkStep({
+                productionRole: "",
+                designRole: "",
+                aiFee: 0,
+                designFee: 0,
+              }),
+            );
+            rearrange(next);
+            focus(String(i));
+          }}
+        >
+          {" "}
+          <Plus size={17} /> افزودن فایل و طراحی
+        </button>
+        <button type="button" disabled={steps.length >= 30} onClick={add}>
+          <Plus size={17} />
+          افزودن مرحله
+        </button>
+        <button
+          type="button"
+          disabled={hasPayment || steps.length >= 30}
+          onClick={() => {
+            rearrange([...steps, paymentStep()]);
+            focus(String(steps.length));
+          }}
+        >
+          <CreditCard size={17} />
+          {hasPayment ? "پرداخت اضافه شد" : "افزودن مرحله پرداخت"}
+        </button>
+      </div>
+      {!hasPayment && (
+        <small>
+          بدون مرحله پرداخت، سفارش طبق روال عادی از پیش‌فاکتور به درگاه می‌رود.
+        </small>
+      )}
     </fieldset>
   );
 }

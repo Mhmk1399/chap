@@ -1,4 +1,5 @@
 "use client";
+import { TaskBoard } from "./tasks";
 import { OrderJourney } from "@/components/order-journey";
 import { TurnNotices } from "@/components/turn-notices";
 import { needsAction } from "@/lib/journey";
@@ -58,6 +59,7 @@ import "./admin.css";
 import "./dashboard.css";
 
 const sections = {
+  tasks: ["کارتابل تیم", Layers],
   dashboard: ["پیشخوان", LayoutDashboard],
   products: ["محصولات", Package],
   categories: ["دسته‌بندی‌ها", Shapes],
@@ -96,6 +98,9 @@ export default function Admin() {
   }, [menu]);
   const [currentTab, setTab] = useState<Section>("dashboard");
   const [editor, setEditor] = useState<AdminProduct | null>(null);
+  const [editorStart, setEditorStart] = useState<"main" | "runs" | "fixed">(
+    "main",
+  );
   const [visible, setVisible] = useState(false);
   const [turnKey, bump] = useState(0);
   const [filter, setFilter] = useState("");
@@ -108,6 +113,44 @@ export default function Admin() {
     setFilter(status);
     window.scrollTo({ top: 0, behavior: "instant" });
   }
+  const pollingTasks =
+    !!data &&
+    !busy &&
+    (currentTab === "tasks" ||
+      (currentTab === "dashboard" && panelSections(data.me)[0] === "tasks"));
+  useEffect(() => {
+    if (!pollingTasks) return;
+    const controller = new AbortController();
+    let pending = false;
+    async function sync() {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const response = await fetch("/api/admin/tasks", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (response.status === 401) {
+          setData(null);
+          return;
+        }
+        if (!response.ok) return;
+        const tasks = await response.json();
+        if (!controller.signal.aborted && Array.isArray(tasks))
+          setData((prev) => (prev ? { ...prev, tasks } : prev));
+      } catch {
+      } finally {
+        pending = false;
+      }
+    }
+    const timer = setInterval(sync, 15000);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [pollingTasks]);
   async function request(body?: object) {
     setBusy(true);
     setError("");
@@ -202,16 +245,15 @@ export default function Admin() {
         </form>
       </div>
     );
-  function open(p: AdminProduct) {
+  function open(p: AdminProduct, start: "main" | "runs" | "fixed" = "main") {
+    setEditorStart(start);
     go("products");
     setEditor(p);
   }
   const { products, categories, orders } = data;
   const { me } = data;
   const allowed: Section[] = panelSections(me);
-  if (allowed.includes("orders"))
-    allowed.splice(allowed.indexOf("orders") + 1, 0, "production");
-  if (me.owner) allowed.push("hero", "seller");
+
   const tab = allowed.includes(currentTab) ? currentTab : allowed[0];
   const editProduct = me.permissions.products === "write";
   const editAll = editProduct && me.permissions.prices === "write";
@@ -278,6 +320,9 @@ export default function Admin() {
               >
                 <Icon />
                 {label}
+                {k === "tasks" && !!data.tasks?.length && (
+                  <b className="desk-badge">{fa(data.tasks.length)}</b>
+                )}
                 {k === "orders" && pending > 0 && (
                   <b className="desk-badge">{fa(pending)}</b>
                 )}
@@ -355,6 +400,7 @@ export default function Admin() {
         </div>
         {editOrder && !editor && (
           <TurnNotices
+            me={me}
             actor="admin"
             orders={orders}
             open={async () => {
@@ -385,13 +431,27 @@ export default function Admin() {
               بگیرید.
             </p>
           )}
-          {tab === "hero" && me.owner && <HeroEditor />}
-          {tab === "seller" && me.owner && <SellerEditor />}
+          {tab === "tasks" && <TaskBoard data={data} refresh={request} />}
+          {tab === "hero" && (
+            <fieldset disabled={me.permissions.hero !== "write"}>
+              <HeroEditor />
+            </fieldset>
+          )}
+          {tab === "seller" && (
+            <fieldset disabled={me.permissions.seller !== "write"}>
+              <SellerEditor />
+            </fieldset>
+          )}
           {tab === "users" && me.owner && (
             <Users roles={data.roles} users={data.users} save={request} />
           )}
           {tab === "prices" && (
             <Prices
+              editRuns={
+                editAll
+                  ? (product, band) => open(product, band ? "runs" : "fixed")
+                  : undefined
+              }
               products={products}
               write={me.permissions.prices === "write"}
               save={request}
@@ -404,6 +464,8 @@ export default function Admin() {
               open={open}
               recent={
                 <Orders
+                  me={me}
+                  roles={data.stepRoles}
                   writable={editOrder}
                   ship={me.permissions.shipments === "write"}
                   orders={orders.slice(0, 4)}
@@ -417,15 +479,26 @@ export default function Admin() {
           {tab === "products" &&
             (editor ? (
               <ProductForm
+                roles={data.stepRoles}
                 mode={editAll ? "all" : editProduct ? "metadata" : "view"}
                 showPrice={me.permissions.prices !== "none"}
+                initialTab={editorStart}
                 initial={editor}
+                aiReady={data.aiReady}
+                paymentReady={data.paymentReady}
                 smsReady={!!data.journeySmsReady}
                 categories={categories}
                 onBack={() => go("products")}
                 addCategory={() => go("categories")}
                 onSave={async (product) => {
-                  if (await request({ action: "saveProduct", product })) {
+                  if (
+                    await request({
+                      action: "saveProduct",
+                      product,
+                      originalSlug:
+                        editor.revision === undefined ? undefined : editor.slug,
+                    })
+                  ) {
                     setEditor(null);
                     window.scrollTo(0, 0);
                   }
@@ -459,14 +532,18 @@ export default function Admin() {
           )}
           {tab === "production" && (
             <ProductionBoard
-              orders={orders}
-              writable={editOrder}
+              orders={data.productionOrders ?? []}
+              me={me}
+              roles={data.stepRoles}
+              writable={me.permissions.production === "write"}
               refresh={request}
             />
           )}
           {tab === "orders" && (
             <div className="panel">
               <Orders
+                me={me}
+                roles={data.stepRoles}
                 key={turnKey}
                 writable={editOrder}
                 ship={me.permissions.shipments === "write"}
@@ -730,6 +807,8 @@ function ProductList({
 }
 
 function Orders({
+  me,
+  roles,
   ship,
   writable,
   orders,
@@ -739,6 +818,8 @@ function Orders({
 }: {
   writable: boolean;
   ship: boolean;
+  me: AdminData["me"];
+  roles: AdminData["stepRoles"];
   orders: AdminData["orders"];
   save: (payload?: object) => Promise<boolean>;
   compact?: boolean;
@@ -893,6 +974,8 @@ function Orders({
             )}
             {o.journeys?.map((j) => (
               <OrderJourney
+                me={me}
+                roles={roles}
                 key={j.sku}
                 number={o.number}
                 journey={j}

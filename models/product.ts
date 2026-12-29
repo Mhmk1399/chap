@@ -10,7 +10,7 @@ const priceRule = new Schema(
     value: required,
     kind: {
       type: String,
-      enum: ["fixed", "percent", "multiplier"],
+      enum: ["unit", "order", "fixed", "percent", "multiplier"],
       required: true,
     },
     amount: { type: Number, required: true },
@@ -86,6 +86,7 @@ const productSchema = new Schema<Listing>(
       new Schema(
         {
           ...variant,
+          flatFee: Number,
           runValue: String,
           active: { type: Boolean, default: true },
           price: { ...integer, min: 0 },
@@ -110,7 +111,7 @@ productSchema
 if (
   process.env.NODE_ENV === "development" &&
   models.Product &&
-  !models.Product.schema.path("productionSteps")
+  !models.Product.schema.path("variants.flatFee")
 )
   models.Product.db.deleteModel("Product");
 export const Products =

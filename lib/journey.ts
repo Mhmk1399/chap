@@ -1,3 +1,4 @@
+import { stepAccess, type Viewer } from "./admin-types";
 export type JourneyFile = {
   id: string;
   field: number;
@@ -21,6 +22,14 @@ export type Question = {
   options: string[];
 };
 export type Step = {
+  action?: "payment" | "artwork";
+  artwork?: {
+    productionRole: string;
+    designRole: string;
+    aiFee: number;
+    designFee: number;
+  };
+  roleKey?: string;
   rejectTo?: number;
   customerApproval?: boolean;
   smsEnabled?: boolean;
@@ -42,6 +51,8 @@ export type RevisionRequest = {
   entries: {
     index: number;
     completedAt: string;
+    note?: string;
+    reviewNote?: string;
     answers?: string[];
     files?: JourneyFile[];
   }[];
@@ -51,15 +62,84 @@ export type Journey = {
   sku: string;
   title: string;
   steps: (Step & {
+    claim?: import("./types").TaskClaim;
+    choice?: keyof typeof artLabels;
+    processingAt?: string;
     submittedAt?: string;
     completedAt?: string;
+    note?: string;
+    reviewNote?: string;
     answers?: string[];
     files?: JourneyFile[];
   })[];
 };
+export const artLabels = {
+  ready: "فایل آماده چاپ دارم",
+  ai: "فایل دارم و بهبود کیفیت با هوش مصنوعی می‌خواهم",
+  design: "فایل ندارم و طراحی می‌خواهم",
+};
+export function artworkStep(artwork: NonNullable<Step["artwork"]>): Step {
+  return {
+    action: "artwork",
+    title: "فایل و طراحی",
+    actor: "customer",
+    hint: "فایل آماده پس از تأیید کارشناس بدون هزینه اضافی پذیرفته می‌شود. هزینه خدمات پس از آماده شدن خروجی به سفارش اضافه می‌شود.",
+    artwork,
+    fields: ["فایل اولیه", "طرح نهایی", "توضیحات مشتری"].map((label, i) => ({
+      label,
+      kind: i === 2 ? "textarea" : "file",
+      required: false,
+      options: [],
+    })),
+  };
+}
+export function paymentStep(): Step {
+  return {
+    action: "payment",
+    title: "پرداخت سفارش",
+    actor: "customer",
+    hint: "مبلغ کل سفارش یک بار پرداخت می‌شود. پس از تأیید درگاه، مرحله بعد باز می‌شود.",
+    fields: [],
+  };
+}
+// One order has one total, even if several products use the payment action.
+export function paymentStage(journeys?: Journey[]) {
+  let state: "none" | "ready" | "paid" = "none";
+  for (const job of journeys ?? []) {
+    const payment = job.steps.find((s) => s.action === "payment");
+    if (!payment) continue;
+    if (payment.completedAt) {
+      if (state === "none") state = "paid";
+      continue;
+    }
+    if (job.steps.find((s) => !s.completedAt) !== payment) return "waiting";
+    state = "ready";
+  }
+  return state;
+}
+export function customerJobs(journeys?: Journey[]) {
+  const ready = paymentStage(journeys) === "ready";
+  let shown = false;
+  return (journeys ?? []).filter((job) => {
+    const current = job.steps.find((s) => !s.completedAt);
+    if (!current || responsible(current) !== "customer") return false;
+    if (current.action !== "payment") return true;
+    if (!ready || shown) return false;
+    shown = true;
+    return true;
+  });
+}
+export function paymentJobSku(journeys?: Journey[]) {
+  return customerJobs(journeys).find(
+    (job) => job.steps.find((s) => !s.completedAt)?.action === "payment",
+  )?.sku;
+}
 export const roleName = { admin: "مدیر", customer: "مشتری" };
 export function requiresApproval(step: Step) {
-  return step.actor === "customer" || step.customerApproval === true;
+  return (
+    step.action !== "payment" &&
+    (step.actor === "customer" || step.customerApproval === true)
+  );
 }
 export function responsible(step: Journey["steps"][number]): Actor {
   return step.submittedAt && !step.completedAt
@@ -69,6 +149,7 @@ export function responsible(step: Journey["steps"][number]): Actor {
     : step.actor;
 }
 export function needsAction(journeys: Journey[] | undefined, actor: Actor) {
+  if (actor === "customer") return customerJobs(journeys).length > 0;
   return journeys?.some((j) => {
     const step = j.steps.find((s) => !s.completedAt);
     return !!step && responsible(step) === actor;
@@ -124,14 +205,23 @@ export type Turn = {
 export function turns(
   orders: { number: string; status: string; journeys?: Journey[] }[],
   actor: Actor,
+  me?: Viewer,
 ): Turn[] {
   return orders.flatMap((o) =>
     o.status === "cancelled"
       ? []
-      : (o.journeys ?? []).flatMap((j) => {
+      : (actor === "customer"
+          ? customerJobs(o.journeys)
+          : (o.journeys ?? [])
+        ).flatMap((j) => {
           const index = j.steps.findIndex((s) => !s.completedAt);
           const step = j.steps[index];
-          if (!step || responsible(step) !== actor) return [];
+          if (
+            !step ||
+            responsible(step) !== actor ||
+            (me && !stepAccess(me, "journey", step.roleKey, true))
+          )
+            return [];
           return [
             {
               number: o.number,
@@ -149,18 +239,22 @@ export function turns(
   );
 }
 
-export function visibleJourneys(journeys?: Journey[]) {
+export function visibleJourneys(
+  journeys?: Journey[],
+  staff = false,
+): Journey[] | undefined {
   return journeys?.map((j) => ({
     ...j,
     steps: j.steps.map(
       ({
         smsEnabled,
+        claim,
         smsText,
         smsRequest,
         smsApproved,
         smsRejected,
         ...step
-      }) => step,
+      }) => (staff && claim ? { ...step, claim } : step),
     ),
   }));
 }

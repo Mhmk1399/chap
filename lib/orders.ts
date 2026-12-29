@@ -1,3 +1,4 @@
+import { settlePaymentSteps } from "./payment-steps";
 import { visibleJourneys } from "@/lib/journey";
 import { notifyTurn } from "./journey-notifications";
 import { Cart, editable, type CheckoutClaim } from "@/models/cart";
@@ -103,6 +104,20 @@ export async function orderHistory(owner?: string) {
       attempts.set(key, list);
     }
   }
+  for (const row of rows) {
+    if (
+      receipts.has(String(row._id)) &&
+      row.journeys?.some((j) =>
+        j.steps.some((s) => s.action === "payment" && !s.completedAt),
+      )
+    ) {
+      const refreshed = await settlePaymentSteps(row._id);
+      if (refreshed) {
+        row.journeys = refreshed.journeys;
+        row.revision = refreshed.revision;
+      }
+    }
+  }
   const parcels = new Map(shipments.map((s) => [String(s._id), s]));
   return rows.map(
     ({
@@ -132,7 +147,7 @@ export async function orderHistory(owner?: string) {
         total,
         address,
         billing,
-        journeys: visibleJourneys(journeys),
+        journeys: visibleJourneys(journeys, !owner),
         invoiceIssuedAt,
         delivery,
         review,
@@ -152,7 +167,7 @@ export async function orderHistory(owner?: string) {
               shippedAt: parcel?.shippedAt,
               deliveredAt: parcel?.deliveredAt,
             }
-          : { customer, revision, production }),
+          : { customer, revision, production, productionProgress: undefined }),
       };
     },
   );

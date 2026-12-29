@@ -1,4 +1,8 @@
 "use client";
+import { RunActions } from "./print-runs";
+import { Package, Save } from "lucide-react";
+import { quantityField } from "@/lib/print-quantity";
+import { parseRange } from "@/lib/run-range";
 import { useState } from "react";
 import { forCalculation } from "@/lib/product-runs";
 import { fieldsFor } from "@/lib/variants";
@@ -13,15 +17,20 @@ export function Prices({
   products,
   write,
   save,
-}: Props & { products: AdminProduct[] }) {
+  editRuns,
+}: Props & {
+  products: AdminProduct[];
+  editRuns?: (p: AdminProduct, band: boolean) => void;
+}) {
   const [slug, setSlug] = useState("");
   const product = products.find((p) => p.slug === slug) ?? products[0];
   return (
     <>
-      <div className="panel">
-        <div className="bar">
-          <h2>قیمت و زمان چاپ</h2>
-          {product && (
+      {product ? (
+        <div className="panel pricing-product">
+          <label>
+            <Package aria-hidden="true" />
+            محصول
             <select
               aria-label="انتخاب محصول"
               value={product.slug}
@@ -33,10 +42,14 @@ export function Prices({
                 </option>
               ))}
             </select>
+          </label>
+          {editRuns && (
+            <RunActions choose={(band) => editRuns(product, band)} />
           )}
         </div>
-        {!product && <p className="empty">محصولی یافت نشد.</p>}
-      </div>
+      ) : (
+        <p className="panel empty">محصولی یافت نشد.</p>
+      )}
       {product && (
         <PriceForm
           key={product.slug + ":" + product.revision + ":" + write}
@@ -55,13 +68,17 @@ function PriceForm({
   save,
 }: Props & { product: AdminProduct }) {
   const fields = fieldsFor(product);
+  const run = quantityField(fields);
   const settings = usePricing(product.pricing);
   const [rows, setRows] = useState(() => product.variants.map(draft));
   const [error, setError] = useState("");
   const preview = quote(settings, fields, rows);
   return (
     <form
-      className="builder"
+      className="builder pricing-workspace"
+      onInput={() => {
+        if (error) setError("");
+      }}
       onSubmit={async (e) => {
         e.preventDefault();
         if (!write) return;
@@ -111,9 +128,8 @@ function PriceForm({
           settings.setFormula(next);
           setError("");
         }}
-      />
-      {write ? (
-        <>
+      >
+        {write ? (
           <Rates
             key={String(settings.formula)}
             formula={settings.formula}
@@ -129,28 +145,45 @@ function PriceForm({
               setError("");
             }}
           />
-          <div className="panel save-product">
-            <button className="primary">ذخیره قیمت‌ها</button>
-            {error && <div role="alert">{error}</div>}
-          </div>
-        </>
-      ) : (
-        <div className="panel">
-          {product.variants.map((v, i) => (
-            <div className="price-row" key={v.sku}>
-              <div>
-                <b>{fields.length ? "ترکیب " + fa(i + 1) : "محصول ساده"}</b>{" "}
-                {v.active === false && <span className="pill">غیرفعال</span>}
-                <small>
-                  {fields
-                    .map(({ name }) => name + " " + v.options[name])
-                    .join("، ")}
-                </small>
+        ) : (
+          <div>
+            {product.variants.map((v, i) => (
+              <div className="price-row" key={v.sku}>
+                <div>
+                  <b>{fields.length ? "ترکیب " + fa(i + 1) : "محصول ساده"}</b>{" "}
+                  {v.active === false && <span className="pill">غیرفعال</span>}
+                  <small>
+                    {fields
+                      .map(({ name }) => name + " " + v.options[name])
+                      .join("، ")}
+                  </small>
+                </div>
+                <span>
+                  {run && parseRange(v.options[run.name] ?? "") ? "از " : ""}
+                  {money(v.price)}
+                </span>
+                <span>{fa(v.days)} روز کاری</span>
               </div>
-              <span>{money(v.price)}</span>
-              <span>{fa(v.days)} روز کاری</span>
-            </div>
-          ))}
+            ))}
+          </div>
+        )}
+      </PriceEditor>
+      {write && (
+        <div className="panel save-product pricing-save">
+          <div>
+            {error ? (
+              <div role="alert">{error}</div>
+            ) : (
+              <>
+                <b>{product.title}</b>
+                <small>{fa(rows.length)} ترکیب · مبالغ به تومان</small>
+              </>
+            )}
+          </div>
+          <button className="primary">
+            <Save />
+            ذخیره قیمت‌ها
+          </button>
         </div>
       )}
     </form>

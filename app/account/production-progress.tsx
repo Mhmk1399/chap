@@ -1,10 +1,15 @@
+import { StepComments } from "@/components/step-comments";
 import type { CustomerOrder } from "@/lib/types";
 import s from "./account.module.css";
 
 export function ProductionProgress({
+  number,
+  sku,
   steps,
   status,
 }: {
+  number: string;
+  sku: string;
   steps?: NonNullable<CustomerOrder["productionProgress"]>[number]["steps"];
   status: CustomerOrder["status"];
 }) {
@@ -49,6 +54,12 @@ export function ProductionProgress({
                       ? "تکمیل ثبت نشده"
                       : "در صف"}
               </small>
+              <StepComments
+                number={number}
+                sku={sku}
+                index={index}
+                kind="production"
+              />
             </li>
           );
         })}

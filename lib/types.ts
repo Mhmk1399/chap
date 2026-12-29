@@ -5,17 +5,25 @@ export type OptionField = {
   hint: string;
 };
 export type Variant = {
+  flatFee?: number; // Included once in the minimum total of a range.
   runValue?: string;
   active?: boolean;
   sku: string;
   options: Record<string, string>;
+  serviceFee?: number;
   price: number; // total for the entire print run in toman
   days: number;
 };
-export type ProductionStep = { title: string; description: string };
+export type TaskClaim = { userId: string; name: string; startedAt: string };
+export type ProductionStep = {
+  roleKey?: string;
+  title: string;
+  description: string;
+};
 export type ProductionJob = {
   sku: string;
   steps: (ProductionStep & {
+    claim?: TaskClaim;
     completedAt?: string;
     note?: string;
     by?: string;
@@ -24,6 +32,7 @@ export type ProductionJob = {
 export type Product = {
   productionSteps?: ProductionStep[];
   steps?: import("./journey").Step[];
+  costRates?: { run?: string; base: number; rules: PriceRule[] }[];
   runPrices?: { value: string; base: number }[];
   printRuns?: {
     name: string;
@@ -41,7 +50,7 @@ export type Product = {
   variants: Variant[];
 };
 export type CartItem = Pick<Product, "slug" | "title"> &
-  Variant & { files?: PrintFile[] };
+  Variant & { quantity?: number; files?: PrintFile[] };
 export type Cart = {
   revision?: number;
   items: CartItem[];
@@ -51,9 +60,10 @@ export type Cart = {
 export type PriceRule = {
   field: string;
   value: string;
-  kind: "fixed" | "percent" | "multiplier";
+  kind: "unit" | "order" | "fixed" | "percent" | "multiplier";
   amount: number;
 };
+// Range rates and fixed adjustments are per piece. Exact runs retain whole-run prices.
 export type RunPrice = { value: string; base: number; rules: PriceRule[] };
 export type Pricing = {
   base: number;

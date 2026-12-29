@@ -1,3 +1,6 @@
+import { handleArtwork } from "./artwork-step";
+import { assignment } from "./work";
+import { stepAccess } from "./admin-types";
 import { notifyTurn } from "./journey-notifications";
 import { prepareFiles, type JourneyAccess } from "./journey-files";
 import { Artworks } from "@/models/artwork";
@@ -6,6 +9,8 @@ import { Products } from "@/models/product";
 import { Problem } from "./http";
 import {
   smsDefaults,
+  artworkStep,
+  paymentStep,
   responsible,
   requiresApproval,
   fieldTypes,
@@ -25,7 +30,41 @@ function text(value: unknown, max: number, optional = false) {
 export function parseSteps(raw: unknown): Step[] {
   if (!Array.isArray(raw) || raw.length > 30)
     throw new Problem("حداکثر ۳۰ مرحله مجاز است.");
+  if (raw.filter((s) => s?.action === "payment").length > 1)
+    throw new Problem("هر محصول فقط یک مرحله پرداخت دارد.");
+  const art = raw.findIndex((s) => s?.action === "artwork");
+  if (
+    art >= 0 &&
+    (raw.filter((s) => s?.action === "artwork").length !== 1 ||
+      raw.findIndex((s) => s?.action === "payment") <= art)
+  )
+    throw new Problem("یک مرحله فایل و طراحی پیش از پرداخت مجاز است.");
   return raw.map((step, i) => {
+    const withHint = (base: Step) => ({
+      ...base,
+      hint: text(step?.hint ?? base.hint, 1000, true),
+    });
+    if (step?.action === "payment") return withHint(paymentStep());
+    if (step?.action === "artwork") {
+      const { productionRole, designRole, aiFee, designFee } =
+        step.artwork ?? {};
+      if (
+        ![productionRole, designRole].every(
+          (r) => typeof r === "string" && assignment(r).roleKey,
+        ) ||
+        ![aiFee, designFee].every(
+          (f) => Number.isSafeInteger(f) && f > 0 && f <= 1e9,
+        )
+      )
+        throw new Problem(
+          "هر دو نقش و هزینه مثبت طراحی و بهبود کیفیت را وارد کنید.",
+        );
+      return withHint(
+        artworkStep({ productionRole, designRole, aiFee, designFee }),
+      );
+    }
+    if (step?.action !== undefined)
+      throw new Problem("عملیات مرحله معتبر نیست.");
     if (
       !step ||
       !["admin", "customer"].includes(step.actor) ||
@@ -50,6 +89,8 @@ export function parseSteps(raw: unknown): Step[] {
     )
       throw new Problem("وضعیت تأیید مشتری معتبر نیست.");
     const target = step.rejectTo;
+    if (Number.isInteger(target) && raw[target]?.action)
+      throw new Problem("پرداخت و فایل و طراحی نمی‌توانند مقصد بازگشت باشند.");
     if (
       target !== undefined &&
       (!Number.isInteger(target) || target < 0 || target >= i)
@@ -98,9 +139,10 @@ export function parseSteps(raw: unknown): Step[] {
         ? { customerApproval: true }
         : {}),
       ...(target === undefined ? {} : { rejectTo: target }),
+      ...assignment(step.roleKey),
       title: text(step.title, 100),
       actor: step.actor,
-      hint: text(step.hint ?? "", 600, true),
+      hint: text(step.hint ?? "", 1000, true),
       fields,
     };
   });
@@ -173,7 +215,7 @@ export async function completeStep(
     access.actor === "admin" ? { number } : { number, owner: access.owner };
   const order = await Order.findOne(
     scope,
-    "journeys status revision owner",
+    "journeys status revision owner items total",
   ).lean();
   if (!order) throw new Problem("سفارش یافت نشد.", 404);
   const conflict = () =>
@@ -187,6 +229,23 @@ export async function completeStep(
   )
     throw conflict();
   const step = journey.steps[index];
+  if (step.action === "payment")
+    throw new Problem(
+      "تکمیل این مرحله فقط با تأیید درگاه پرداخت امکان‌پذیر است.",
+      403,
+    );
+  if (
+    access.actor === "admin" &&
+    access.viewer &&
+    !stepAccess(access.viewer, "journey", step.roleKey, true)
+  )
+    throw new Problem("این مرحله به نقش شما واگذار نشده است.", 403);
+  if (
+    access.actor === "admin" &&
+    access.viewer &&
+    (!step.claim || step.claim.userId !== access.viewer.id)
+  )
+    throw new Problem("ابتدا مسئولیت این کار را بگیرید.", 409);
   if (responsible(step) !== access.actor)
     throw new Problem("تکمیل این مرحله به عهده شما نیست.", 403);
   // An old browser tab must never approve a newer proof.
@@ -200,13 +259,50 @@ export async function completeStep(
     [path + ".completedAt"]: { $exists: false },
   };
   const reviewing = !!step.submittedAt;
+  const note = data.note === undefined ? "" : data.note;
+  if (typeof note !== "string" || note.length > 1000)
+    throw new Problem("یادداشت مرحله باید حداکثر ۱۰۰۰ نویسه باشد.");
+  const notes = note.trim()
+    ? { [path + (reviewing ? ".reviewNote" : ".note")]: note.trim() }
+    : {};
+
+  if (step.action === "artwork") {
+    if (data.submittedAt !== step.submittedAt) throw conflict();
+    const guard = {
+      ...filter,
+      [path + ".processingAt"]: {
+        $not: { $gt: new Date(Date.now() - 120000).toISOString() },
+      },
+    };
+    if (!reviewing || data.decision !== "reject") {
+      const item = order.items.findIndex((it) => it.sku === sku);
+      if (item < 0) throw conflict();
+      return handleArtwork({
+        notes,
+        guard,
+        path,
+        step,
+        data,
+        uploads,
+        owner: order.owner,
+        item,
+        total: order.total,
+        number,
+        sku,
+        index,
+        revision: order.revision,
+      });
+    }
+    Object.assign(filter, guard);
+  }
+
   if (reviewing) {
     if (data.submittedAt !== step.submittedAt) throw conflict();
     if (uploads.size || data.answers !== undefined)
       throw new Problem("هنگام بررسی امکان تغییر پاسخ‌ها وجود ندارد.");
     if (data.decision === "approve") {
       const saved = await Order.updateOne(filter, {
-        $set: { [path + ".completedAt"]: new Date().toISOString() },
+        $set: { ...notes, [path + ".completedAt"]: new Date().toISOString() },
         $inc: { revision: 1 },
       });
       if (!saved.modifiedCount) throw conflict();
@@ -230,12 +326,23 @@ export async function completeStep(
       const to = reviewing ? index : step.rejectTo!;
       const entries = journey.steps
         .slice(to, reviewing ? index + 1 : index)
-        .map(({ completedAt, submittedAt, answers, files }, k) => ({
-          index: to + k,
-          completedAt: completedAt ?? submittedAt,
-          answers,
-          files,
-        }));
+        .map(
+          (
+            { completedAt, submittedAt, answers, files, note, reviewNote },
+            k,
+          ) => ({
+            index: to + k,
+            note,
+            reviewNote,
+            completedAt: completedAt ?? submittedAt,
+            answers,
+            files,
+          }),
+        )
+        .filter(
+          (entry) =>
+            !journey.steps[entry.index].action || entry.index === index,
+        );
       const revision = {
         reviewer: access.actor,
         from: index,
@@ -244,9 +351,20 @@ export async function completeStep(
         reason: data.reason.trim(),
         entries,
       };
-      const clear: Record<string, 1> = {};
+      const clear: Record<string, 1> = { [path + ".claim"]: 1 };
+      if (step.action === "artwork")
+        for (const key of ["choice", "roleKey", "processingAt"])
+          clear[path + "." + key] = 1;
       for (const entry of entries) {
-        for (const key of ["completedAt", "submittedAt", "answers", "files"])
+        for (const key of [
+          "completedAt",
+          "submittedAt",
+          "answers",
+          "note",
+          "reviewNote",
+          "files",
+          "claim",
+        ])
           clear["journeys." + pos + ".steps." + entry.index + "." + key] = 1;
       }
       const result = await Order.updateOne(filter, {
@@ -272,6 +390,7 @@ export async function completeStep(
     if (docs.length) await Artworks.insertMany(docs);
     const saved = await Order.updateOne(filter, {
       $set: {
+        ...notes,
         [path + ".answers"]: answers,
         ...(files.length ? { [path + ".files"]: files } : {}),
         [path + (requiresApproval(step) ? ".submittedAt" : ".completedAt")]:

@@ -49,3 +49,17 @@ test("Excel rejects mismatched product, missing base and formulas", async () => 
     await assert.rejects(importPrices(grid, await book.xlsx.writeBuffer()));
   }
 });
+test("unit and whole order methods survive Excel export and import", async () => {
+  const config: Draft = {
+    rules: { m: { kind: "order", amount: "35000" } },
+    runs: new Map(draft.runs),
+  };
+  config.runs.set("۵۰۰", {
+    base: "120000",
+    rules: { m: { kind: "unit", amount: "80" } },
+  });
+  assert.deepEqual(
+    await importPrices(grid, await exportPrices(grid, config)),
+    config,
+  );
+});

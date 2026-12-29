@@ -140,8 +140,13 @@ export async function makeInvoice(
   order.items.forEach((item, i) => {
     room(45);
     line(fa(i + 1) + " ـ " + item.title, money(item.price));
+    if (item.serviceFee)
+      line("از این مبلغ بابت خدمات فایل و طراحی", money(item.serviceFee));
     const details = [
       item.runValue && "تیراژ " + item.runValue,
+      item.quantity &&
+        "هر عدد " +
+          money((item.price - (item.serviceFee ?? 0)) / item.quantity),
       ...Object.entries(item.options).map(([k, v]) => k + " " + v),
     ].filter(Boolean);
     if (details.length) line(details.join("   ·   "));

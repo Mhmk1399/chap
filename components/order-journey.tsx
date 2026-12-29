@@ -1,7 +1,11 @@
 "use client";
+import { TaskClaimControl } from "./task-claim";
+import { StepComments } from "./step-comments";
+import { stepAccess, type Viewer, type StepRole } from "@/lib/admin-types";
 import { useState, useRef } from "react";
 import { CheckCircle2, Circle, Clock3 } from "lucide-react";
 import {
+  artLabels,
   roleName,
   responsible,
   requiresApproval,
@@ -65,6 +69,198 @@ function FileInput({
     </div>
   );
 }
+type ArtStep = Journey["steps"][number];
+function artFee(
+  config: NonNullable<ArtStep["artwork"]>,
+  choice: keyof typeof artLabels,
+) {
+  return choice === "ready"
+    ? "بدون هزینه اضافه"
+    : (choice === "ai" ? config.aiFee : config.designFee).toLocaleString(
+        "fa-IR",
+      ) + " تومان";
+}
+function ExecutionNote({ review }: { review: boolean }) {
+  return (
+    <label>
+      {review ? "یادداشت تأییدکننده" : "یادداشت انجام مرحله"} (اختیاری)
+      <textarea
+        name="note"
+        maxLength={1000}
+        rows={3}
+        placeholder={
+          review
+            ? "نتیجه بررسی و نکات تأیید را بنویسید."
+            : "کار انجام‌شده و نتیجه را توضیح دهید."
+        }
+      />
+      <small>این متن برای مشتری و تیم سفارش قابل مشاهده است.</small>
+    </label>
+  );
+}
+function Notes({ step }: { step: { note?: string; reviewNote?: string } }) {
+  return (
+    <>
+      {step.note && (
+        <p style={{ whiteSpace: "pre-wrap" }}>
+          <b>یادداشت انجام مرحله</b> · {step.note}
+        </p>
+      )}
+      {step.reviewNote && (
+        <p style={{ whiteSpace: "pre-wrap" }}>
+          <b>یادداشت تأییدکننده</b> · {step.reviewNote}
+        </p>
+      )}
+    </>
+  );
+}
+function ArtForm({
+  step,
+  submit,
+}: {
+  step: ArtStep;
+  submit: (
+    data: Record<string, unknown>,
+    file?: File,
+    field?: number,
+  ) => Promise<void>;
+}) {
+  const [choice, pick] = useState(step.choice),
+    [busy, setBusy] = useState(false),
+    [error, fail] = useState(""),
+    [reject, toggle] = useState(false);
+  const review = !!step.submittedAt;
+  const field = review ? 1 : 0;
+  const upload = review ? choice === "design" : choice && choice !== "design";
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const form = new FormData(e.currentTarget);
+        const file = form.get(String(field));
+        setBusy(true);
+        fail("");
+        try {
+          await submit(
+            review
+              ? {
+                  decision: reject ? "reject" : "approve",
+                  reason: form.get("reason"),
+                  note: form.get("note") ?? undefined,
+                }
+              : { choice, brief: form.get("brief") },
+            file instanceof File ? file : undefined,
+            field,
+          );
+        } catch (err) {
+          fail(err instanceof Error ? err.message : "ثبت مرحله انجام نشد.");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {!review && (
+        <fieldset disabled={busy}>
+          <legend>وضعیت فایل چاپ</legend>
+          {(Object.keys(artLabels) as (keyof typeof artLabels)[]).map((k) => (
+            <label
+              key={k}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                paddingBlock: 8,
+                flexWrap: "wrap",
+              }}
+            >
+              <input
+                style={{ width: "auto" }}
+                type="radio"
+                name="choice"
+                value={k}
+                required
+                checked={choice === k}
+                onChange={() => {
+                  pick(k);
+                  fail("");
+                }}
+              />
+              {artLabels[k]} <b>{artFee(step.artwork!, k)}</b>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {reject ? (
+        <label>
+          دلیل بازگشت به مشتری
+          <textarea name="reason" required maxLength={2000} />
+        </label>
+      ) : (
+        <>
+          {choice === "ai" && (
+            <small>
+              پس از تأیید کارشناس، فایل به سرویس هوش مصنوعی ارسال می‌شود. خروجی
+              در همین مرحله قابل دانلود خواهد بود.
+            </small>
+          )}
+          {upload && (
+            <FileInput
+              name={String(field)}
+              label={
+                (review ? "طرح نهایی" : "فایل اولیه") +
+                " · PDF، JPG یا PNG تا ۱۲ مگابایت"
+              }
+              required
+            />
+          )}
+          {!review && choice && (
+            <label>
+              {choice === "design"
+                ? "شرح طرح، متن و رنگ‌های مورد نظر"
+                : "توضیحات اختیاری"}
+              <textarea
+                required={choice === "design"}
+                name="brief"
+                maxLength={2000}
+              />
+            </label>
+          )}
+        </>
+      )}
+      {review && !reject && <ExecutionNote review />}
+      <div className="actions">
+        <button type="submit" disabled={busy || !choice}>
+          {busy
+            ? "در حال پردازش…"
+            : reject
+              ? "ثبت دلیل و بازگشت"
+              : !review
+                ? "ثبت درخواست"
+                : choice === "ai"
+                  ? "تأیید و بهبود کیفیت"
+                  : choice === "design"
+                    ? "تحویل طرح نهایی"
+                    : "تأیید فایل آماده"}
+        </button>
+        {review && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              toggle(!reject);
+              fail("");
+            }}
+          >
+            {reject ? "انصراف" : "درخواست اصلاح از مشتری"}
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
 function Attachment({
   file,
   number,
@@ -114,6 +310,10 @@ function Attachment({
   );
 }
 export function OrderJourney({
+  paymentAction,
+  me,
+  roles,
+  task,
   journey,
   number,
   actor,
@@ -121,6 +321,10 @@ export function OrderJourney({
   cancelled = false,
   refresh,
 }: {
+  me?: Viewer;
+  paymentAction?: React.ReactNode;
+  roles?: StepRole[];
+  task?: boolean;
   journey: Journey;
   number: string;
   actor: Actor;
@@ -181,6 +385,12 @@ export function OrderJourney({
         const active = i === current && !cancelled;
         const reviewing = !!step.submittedAt && !step.completedAt;
         const assigned = responsible(step);
+        const canAct =
+          !disabled &&
+          (!me ||
+            (!!step.claim &&
+              step.claim.userId === me.id &&
+              stepAccess(me, "journey", step.roleKey, true)));
         const review = reviewing || step.rejectTo !== undefined;
         const approval = requiresApproval(step);
         const key = round + "-" + i + "-" + (step.submittedAt ?? "");
@@ -194,18 +404,28 @@ export function OrderJourney({
                 {(i + 1).toLocaleString("fa-IR")} · {step.title}
               </strong>
               <small>
-                {roleName[assigned]} ·{" "}
+                {assigned === "admin" && step.roleKey
+                  ? (roles?.find((r) => r.key === step.roleKey)?.name ??
+                    "مسئول مرحله")
+                  : roleName[assigned]}{" "}
+                ·{" "}
                 {step.completedAt
-                  ? (review || step.submittedAt ? "تأیید شد · " : "") +
+                  ? (step.action === "payment"
+                      ? "پرداخت شد · "
+                      : review || step.submittedAt
+                        ? "تأیید شد · "
+                        : "") +
                     new Date(step.completedAt).toLocaleDateString("fa-IR")
                   : cancelled
                     ? "متوقف"
                     : active
-                      ? assigned === actor && !disabled
-                        ? "نوبت شما"
-                        : reviewing
-                          ? "در انتظار تأیید"
-                          : "در انتظار تکمیل"
+                      ? step.action === "payment"
+                        ? "در انتظار پرداخت"
+                        : assigned === actor && canAct
+                          ? "نوبت شما"
+                          : reviewing
+                            ? "در انتظار تأیید"
+                            : "در انتظار تکمیل"
                       : "در صف"}
               </small>
             </div>
@@ -229,7 +449,8 @@ export function OrderJourney({
                   <summary>مشاهده پاسخ‌ها</summary>
                   {step.fields.map((f, k) =>
                     f.kind === "file" &&
-                    step.files?.some((file) => file.field === k) ? null : (
+                    (step.artwork ||
+                      step.files?.some((file) => file.field === k)) ? null : (
                       <p key={k}>
                         <b>{f.label}‌</b> ·{" "}
                         {f.kind === "checkbox"
@@ -242,7 +463,68 @@ export function OrderJourney({
                   )}
                 </details>
               )}
-            {active && step.hint && <p>{step.hint}</p>}
+            {step.choice && step.artwork && (
+              <p>
+                <b>{artLabels[step.choice]}</b> ·{" "}
+                {artFee(step.artwork, step.choice)}
+              </p>
+            )}
+            {step.hint && (
+              <p style={{ whiteSpace: "pre-wrap" }}>
+                <b>راهنمای مرحله</b> · {step.hint}
+              </p>
+            )}
+            <Notes step={step} />
+            {active && step.artwork && assigned === actor && canAct && (
+              <ArtForm
+                key={i + "-" + round}
+                step={step}
+                submit={async (data, file, field) => {
+                  const json = JSON.stringify({
+                    number,
+                    sku,
+                    index: i,
+                    round,
+                    submittedAt: step.submittedAt,
+                    ...data,
+                  });
+                  const body = new FormData();
+                  body.set("data", json);
+                  if (file) body.set(String(field), file);
+                  await send(json, file ? body : undefined);
+                }}
+              />
+            )}
+            {active &&
+              step.action === "payment" &&
+              actor === "customer" &&
+              paymentAction}
+            {!task && active && me && assigned === "admin" && (
+              <TaskClaimControl
+                number={number}
+                sku={sku}
+                kind="journey"
+                index={i}
+                claim={step.claim}
+                me={me}
+                refresh={refresh}
+                writable={
+                  !disabled && stepAccess(me, "journey", step.roleKey, true)
+                }
+              />
+            )}
+            {me && step.completedAt && step.claim && (
+              <small>انجام‌دهنده · {step.claim.name}</small>
+            )}
+            {(!task || active) && (
+              <StepComments
+                admin={actor === "admin"}
+                number={number}
+                sku={sku}
+                kind="journey"
+                index={i}
+              />
+            )}
             {active && reviewing && (
               <p>
                 اطلاعات {roleName[step.actor]} در انتظار تأیید{" "}
@@ -262,7 +544,7 @@ export function OrderJourney({
                 برمی‌گردد.
               </p>
             )}
-            {active && assigned === actor && !disabled && (
+            {active && !step.action && assigned === actor && canAct && (
               <>
                 {rejectingNow ? (
                   <form
@@ -356,6 +638,7 @@ export function OrderJourney({
                         index: i,
                         round,
                         decision: review ? "approve" : undefined,
+                        note: form.get("note"),
                         answers: reviewing ? undefined : answers,
                         submittedAt: step.submittedAt,
                       });
@@ -427,6 +710,7 @@ export function OrderJourney({
                           پس از تکمیل، طرف مقابل به فایل‌ها دسترسی دارد.
                         </small>
                       )}
+                    <ExecutionNote review={reviewing} />
                     <div className={s.buttons}>
                       <button
                         disabled={busy}
@@ -490,6 +774,7 @@ export function OrderJourney({
               {item.entries.map((entry) => (
                 <div key={entry.index}>
                   <b>{steps[entry.index].title} · نسخه قبلی</b>
+                  <Notes step={entry} />
                   {entry.answers?.map((v, n) => {
                     const f = steps[entry.index].fields[n];
                     return f.kind === "file" ? null : (

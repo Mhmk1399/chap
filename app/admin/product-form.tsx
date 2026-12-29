@@ -1,15 +1,24 @@
 "use client";
+import { ReorderHandle } from "./reorder-handle";
+import { parseRange } from "@/lib/run-range";
 import { ProductionEditor } from "./production";
 import { JourneyEditor } from "./journey-editor";
 import { quantityField } from "@/lib/print-quantity";
 import { forCalculation, forStorage } from "@/lib/product-runs";
-import { PrintRuns } from "./print-runs";
+import { PrintRuns, RunActions } from "./print-runs";
 import { OptionList } from "./option-list";
 import { ProductImages } from "./product-images";
 import { PriceEditor, quote, usePricing } from "./price-editor";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowRight,
+  Package,
+  Layers,
+  ListFilter,
+  Calculator,
+  Workflow,
+  Factory,
+  Save,
   Plus,
   ChevronDown,
   ChevronUp,
@@ -31,7 +40,20 @@ import { fa } from "@/components/store";
 import { Rates, draft, variant, type Rate } from "./product-rates";
 import "./product-form.css";
 
+const productSections = [
+  { key: "main", title: "اطلاعات محصول", icon: Package },
+  { key: "runs", title: "تیراژ", icon: Layers },
+  { key: "features", title: "ویژگی‌ها", icon: ListFilter },
+  { key: "prices", title: "قیمت‌گذاری", icon: Calculator },
+  { key: "journey", title: "مراحل سفارش", icon: Workflow },
+  { key: "production", title: "مراحل تولید", icon: Factory },
+] as const;
+type ProductSection = (typeof productSections)[number]["key"];
 type Props = {
+  initialTab?: "main" | "runs" | "fixed";
+  roles?: import("@/lib/admin-types").StepRole[];
+  aiReady?: boolean;
+  paymentReady?: boolean;
   smsReady?: boolean;
   mode: "all" | "metadata" | "view";
   showPrice: boolean;
@@ -43,6 +65,37 @@ type Props = {
 };
 let fieldKey = 0;
 type Field = OptionField & { key: number };
+function FieldSummary({
+  field,
+  index,
+  move,
+  count,
+}: {
+  field: Field;
+  index: number;
+  move?: (to: number) => void;
+  count?: number;
+}) {
+  return (
+    <summary className="feature-summary">
+      {move && count && (
+        <ReorderHandle
+          label={field.name.trim() || "ویژگی " + fa(index + 1)}
+          index={index}
+          count={count}
+          move={move}
+        />
+      )}
+      <b>{field.name.trim() || "ویژگی " + fa(index + 1)}</b>
+      <span>{fa(field.values.length)} گزینه</span>
+      <ChevronDown aria-hidden="true" />
+    </summary>
+  );
+}
+function revealAccordion(target: HTMLElement) {
+  const panel = target.closest<HTMLDetailsElement>("details.definition");
+  if (panel) panel.open = true;
+}
 const fieldDraft = (f: OptionField): Field => ({
   ...f,
   key: ++fieldKey,
@@ -70,6 +123,10 @@ const labelError = (e: unknown) =>
 const sig = (row: Variant) => signature(row.options);
 
 export function ProductForm({
+  initialTab = "main",
+  roles = [],
+  aiReady,
+  paymentReady,
   smsReady,
   mode,
   showPrice,
@@ -81,7 +138,41 @@ export function ProductForm({
 }: Props) {
   const initial = forCalculation(stored);
   const [steps, setSteps] = useState(initial.steps ?? []);
-  const [tab, chooseTab] = useState("main");
+  const [tab, chooseTab] = useState<ProductSection>(
+    initialTab === "fixed" ? "runs" : initialTab,
+  );
+  const [band, setBand] = useState(initialTab !== "fixed");
+  const form = useRef<HTMLFormElement>(null);
+  const priceView = useRef<(view: "prices" | "times") => void>(null);
+  const revealRate = useRef<(index: number) => void>(null);
+  function showIssue(
+    section: ProductSection,
+    message: string,
+    element?: HTMLElement | null | string,
+  ) {
+    setError(message);
+    chooseTab(section);
+    requestAnimationFrame(() => {
+      const target =
+        (typeof element === "string"
+          ? form.current?.querySelector<HTMLElement>(element)
+          : element) ??
+        form.current?.querySelector<HTMLElement>(
+          '[data-tab="' + section + '"]',
+        );
+      if (!target) return;
+      revealAccordion(target);
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: element ? "center" : "start" });
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      )
+        target.reportValidity();
+    });
+  }
+
   const [productionSteps, setProduction] = useState(
     initial.productionSteps ?? [],
   );
@@ -90,6 +181,7 @@ export function ProductForm({
   const savedFields = fieldsFor(initial);
   const legacyRun = quantityField(savedFields);
   const [runs, setRuns] = useState<string[]>(() => legacyRun?.values ?? []);
+  const hasRanges = runs.some((v) => !!parseRange(v));
   const [options, setFields] = useState<Field[]>(() =>
     savedFields.filter((f) => f !== legacyRun).map(fieldDraft),
   );
@@ -123,6 +215,7 @@ export function ProductForm({
     focusNewField.current = false;
     const input = lastName.current;
     if (!input) return;
+    revealAccordion(input);
     input.focus({ preventScroll: true });
     input.closest(".definition")?.scrollIntoView({
       block: "start",
@@ -184,6 +277,9 @@ export function ProductForm({
   }
   const preview = quote(settings, cleanFields, displayRows);
   function switchMode(next: boolean) {
+    if (pendingRun)
+      return showIssue("runs", "ابتدا تیراژ در حال ویرایش را ثبت یا لغو کنید.");
+    if (!next && hasRanges) return;
     if (!next && autoError) {
       // Ignore transient combinations when switching out of an incomplete field.
       const saved = new Set(savedShape);
@@ -267,7 +363,8 @@ export function ProductForm({
   }
   function move(i: number, j: number) {
     const next = options.slice();
-    [next[i], next[j]] = [next[j], next[i]];
+    next.splice(j, 0, ...next.splice(i, 1));
+    if (!changed && !formula) setSource(shape(combine(next)));
     update(next);
   }
   function generate() {
@@ -313,24 +410,34 @@ export function ProductForm({
     );
   return (
     <form
-      className="builder"
-      onInvalidCapture={(e) => {
-        const el = e.target as HTMLElement;
-        const hidden = el.closest("[data-tab][hidden]");
-        if (hidden) {
-          e.preventDefault();
-          chooseTab(hidden.getAttribute("data-tab") ?? "main");
-          requestAnimationFrame(() => el.focus());
-        }
+      className="builder product-builder"
+      ref={form}
+      noValidate
+      onInput={() => {
+        if (error) setError("");
       }}
       onSubmit={async (e) => {
         e.preventDefault();
         if (mode === "view" || uploading) return;
+        // Native validation cannot focus controls in a hidden section.
+        const invalidField = e.currentTarget.querySelector<HTMLElement>(
+          "input:invalid, select:invalid, textarea:invalid",
+        );
+        if (invalidField) {
+          const section = invalidField.closest<HTMLElement>("[data-tab]")
+            ?.dataset.tab as ProductSection | undefined;
+          return showIssue(
+            section ?? "main",
+            "فیلد مشخص‌شده را بررسی کنید.",
+            invalidField,
+          );
+        }
         const data = new FormData(e.currentTarget);
         const read = (k: string) => String(data.get(k) ?? "").trim();
         const product = {
           ...initial,
           steps,
+          slug: read("slug"),
           productionSteps,
           images,
           title: read("title"),
@@ -338,6 +445,14 @@ export function ProductForm({
           active: data.has("active"),
           description: read("description"),
         };
+        if (!product.title || !product.description)
+          return showIssue(
+            "main",
+            "نام محصول و توضیحات را تکمیل کنید.",
+            e.currentTarget.querySelector<HTMLElement>(
+              !product.title ? "[name=title]" : "[name=description]",
+            ),
+          );
         if (mode === "metadata")
           return onSave({
             ...product,
@@ -346,17 +461,52 @@ export function ProductForm({
             printRuns: stored.printRuns,
           });
         try {
-          if (reserved)
-            return setError("تیراژ را در بخش تیراژ و قیمت پایه وارد کنید.");
           if (pendingRun)
-            return setError("ابتدا تیراژ در حال ویرایش را ثبت یا لغو کنید.");
-          const clean = validateFields(plain(fields));
-          if (dirty)
-            return setError(
-              "برای ثبت تغییرات ویژگی‌ها، ابتدا ترکیب‌ها را بسازید.",
+            return showIssue(
+              "runs",
+              "ابتدا تیراژ در حال ویرایش را ثبت یا لغو کنید.",
+              "#print-tariffs input",
             );
-          if (autoError || preview.error)
-            return setError(autoError || preview.error);
+          if (reserved)
+            return showIssue(
+              "features",
+              "تیراژ را در تب تیراژ وارد کنید.",
+              '[data-field-index="' +
+                options.findIndex((f) => f === reserved) +
+                '"] .field-items input',
+            );
+          const missing = options.findIndex(
+            (f) => !f.name.trim() || !f.values.length,
+          );
+          if (missing >= 0) {
+            const nameMissing = !options[missing].name.trim();
+            return showIssue(
+              "features",
+              nameMissing
+                ? "نام ویژگی را وارد کنید."
+                : "حداقل یک گزینه برای این ویژگی ثبت کنید.",
+              '[data-field-index="' +
+                missing +
+                '"] ' +
+                (nameMissing ? ".field-items input" : ".option-name input"),
+            );
+          }
+          const clean = validateFields(plain(fields));
+          if (autoError) return showIssue("features", autoError);
+          if (dirty)
+            return showIssue(
+              "features",
+              "برای ثبت تغییرات ویژگی‌ها، ابتدا ترکیب‌ها را بسازید.",
+              ".generate button",
+            );
+          if (preview.error) {
+            priceView.current?.("prices");
+            return showIssue(
+              "prices",
+              preview.error,
+              '.tariff [data-base-price][value=""]',
+            );
+          }
           const variants = preview.rows.map(variant);
           const invalid = variants.findIndex(
             (v) =>
@@ -367,62 +517,108 @@ export function ProductForm({
               v.days < 1 ||
               v.days > 365,
           );
-          if (invalid >= 0)
-            return setError(
+          if (invalid >= 0) {
+            priceView.current?.("times");
+            revealRate.current?.(invalid);
+            const days = variants[invalid].days;
+            const key =
+              formula || !Number.isSafeInteger(days) || days < 1 || days > 365
+                ? "days"
+                : "price";
+
+            return showIssue(
+              "prices",
               "ردیف " +
                 fa(invalid + 1) +
                 " را بررسی کنید. قیمت ترکیب فعال باید مثبت و زمان چاپ ۱ تا ۳۶۵ روز باشد.",
+              '[data-rate-index="' +
+                invalid +
+                '"] [data-rate-input="' +
+                key +
+                '"]',
             );
-          if (product.active && !variants.some((v) => v.active))
-            return setError("برای نمایش محصول، دست‌کم یک ترکیب را فعال کنید.");
+          }
+          if (product.active && !variants.some((v) => v.active)) {
+            priceView.current?.("times");
+            return showIssue(
+              "prices",
+              "برای نمایش محصول، دست‌کم یک ترکیب را فعال کنید.",
+            );
+          }
+
           setError("");
           await onSave(
             forStorage({
               ...product,
-              slug: read("slug"),
               fields: clean,
               pricing: preview.pricing,
               variants,
             }),
           );
         } catch (e) {
-          setError(labelError(e));
+          showIssue("features", labelError(e));
         }
       }}
     >
-      <div className="actions" style={{ flexWrap: "wrap" }}>
-        {[
-          ["main", "محصول و قیمت‌گذاری"],
-          ["journey", "مراحل سفارش (" + fa(steps.length) + ")"],
-          ["production", "مراحل تولید (" + fa(productionSteps.length) + ")"],
-        ].map(([key, title]) => (
-          <button
-            type="button"
-            key={key}
-            aria-pressed={tab === key}
-            className={tab === key ? "primary" : ""}
-            onClick={() => chooseTab(key)}
-          >
-            {title}
-          </button>
-        ))}
+      <div className="product-sections" role="group" aria-label="بخش‌های محصول">
+        {productSections.map(({ key, title, icon: Icon }) =>
+          key === "prices" && mode !== "all" && !showPrice ? null : (
+            <button
+              type="button"
+              key={key}
+              aria-pressed={tab === key}
+              aria-controls={"product-" + key}
+              onClick={() => {
+                chooseTab(key);
+                setError("");
+              }}
+            >
+              <Icon aria-hidden="true" />
+              {title}
+            </button>
+          ),
+        )}
       </div>
-      <div data-tab="production" hidden={tab !== "production"}>
+      {error && (
+        <div className="panel product-problem" role="alert">
+          {error}
+        </div>
+      )}
+      <div
+        id="product-production"
+        tabIndex={-1}
+        data-tab="production"
+        hidden={tab !== "production"}
+      >
         <ProductionEditor
+          roles={roles}
           steps={productionSteps}
           set={setProduction}
           disabled={mode === "view"}
         />
       </div>
-      <div data-tab="journey" hidden={tab !== "journey"}>
+      <div
+        id="product-journey"
+        tabIndex={-1}
+        data-tab="journey"
+        hidden={tab !== "journey"}
+      >
         <JourneyEditor
+          roles={roles}
+          aiReady={aiReady}
+          paymentReady={paymentReady}
           smsReady={smsReady}
           steps={steps}
           set={setSteps}
           disabled={mode === "view"}
         />
       </div>
-      <div data-tab="main" hidden={tab !== "main"}>
+      <div
+        id="product-main"
+        tabIndex={-1}
+        data-tab="main"
+        hidden={tab !== "main"}
+      >
         <div className="panel">
           <div className="bar">
             <h2>
@@ -446,10 +642,15 @@ export function ProductForm({
                   dir="ltr"
                   defaultValue={initial.slug}
                   required
-                  readOnly={!creating}
+                  maxLength={80}
                   pattern="[a-z0-9]+(-[a-z0-9]+)*"
                   placeholder="business-card"
                 />
+                {!creating && (
+                  <small>
+                    با تغییر نشانی، لینک قبلی محصول دیگر باز نمی‌شود.
+                  </small>
+                )}
               </label>
               <label>
                 دسته‌بندی
@@ -491,27 +692,94 @@ export function ProductForm({
             readOnly={mode === "view"}
           />
         </div>
-        {mode !== "all" ? (
-          <div className="panel">
-            <h2>ترکیب‌های محصول</h2>
-            {initial.variants.map((v) => (
-              <div key={v.sku} className="row">
-                <span>
-                  {Object.entries(v.options)
-                    .map(([k, val]) => k + " " + val)
-                    .join("، ") || "محصول ساده"}
-                  {v.active === false ? " (غیرفعال)" : ""}
-                </span>
-                {showPrice && <b>{v.price.toLocaleString("fa-IR")} تومان</b>}
-                {showPrice && (
-                  <span>{v.days.toLocaleString("fa-IR")} روز کاری</span>
-                )}
-              </div>
-            ))}
+      </div>
+      {mode !== "all" ? (
+        <>
+          <div
+            id="product-runs"
+            tabIndex={-1}
+            data-tab="runs"
+            hidden={tab !== "runs"}
+          >
+            <div className="panel">
+              <h2>تیراژ</h2>
+              {runs.length ? (
+                runs.map((v) => (
+                  <div key={v} className="row">
+                    {v}
+                  </div>
+                ))
+              ) : (
+                <p>تیراژی تعیین نشده است.</p>
+              )}
+            </div>
           </div>
-        ) : (
-          <>
+          <div
+            id="product-features"
+            tabIndex={-1}
+            data-tab="features"
+            hidden={tab !== "features"}
+          >
+            <div className="panel">
+              <h2>ویژگی‌ها</h2>
+              {options.length ? (
+                options.map((f, i) => (
+                  <details className="definition" key={f.key}>
+                    <FieldSummary field={f} index={i} />
+                    <div className="feature-body">{f.values.join("، ")}</div>
+                  </details>
+                ))
+              ) : (
+                <p>ویژگی‌ای ثبت نشده است.</p>
+              )}
+            </div>
+          </div>
+          {showPrice && (
+            <div
+              id="product-prices"
+              tabIndex={-1}
+              data-tab="prices"
+              hidden={tab !== "prices"}
+            >
+              <div className="panel">
+                <h2>ترکیب‌های محصول</h2>
+                {initial.variants.map((v) => (
+                  <div key={v.sku} className="row">
+                    <span>
+                      {Object.entries(v.options)
+                        .map(([k, val]) => k + " " + val)
+                        .join("، ") || "محصول ساده"}
+                      {v.active === false ? " (غیرفعال)" : ""}
+                    </span>
+                    {showPrice && (
+                      <b>
+                        {legacyRun &&
+                        parseRange(v.options[legacyRun.name] ?? "")
+                          ? "از "
+                          : ""}
+                        {v.price.toLocaleString("fa-IR")} تومان
+                      </b>
+                    )}
+                    {showPrice && (
+                      <span>{v.days.toLocaleString("fa-IR")} روز کاری</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div
+            id="product-runs"
+            tabIndex={-1}
+            data-tab="runs"
+            hidden={tab !== "runs"}
+          >
             <PrintRuns
+              band={band}
+              setBand={setBand}
               pending={setPendingRun}
               values={runs}
               settings={settings}
@@ -527,6 +795,13 @@ export function ProductForm({
                 setBuildError("");
               }}
             />
+          </div>
+          <div
+            id="product-features"
+            tabIndex={-1}
+            data-tab="features"
+            hidden={tab !== "features"}
+          >
             <div className="panel">
               <div className="bar">
                 <h2>
@@ -568,86 +843,99 @@ export function ProductForm({
                 </p>
               )}
               {options.map((f, i) => (
-                <div className="definition" key={f.key}>
-                  <div className="field-actions">
-                    <b>ویژگی {fa(i + 1)}</b>
-                    <button
-                      type="button"
-                      title="انتقال به بالا"
-                      aria-label={"بالا بردن ویژگی " + (i + 1)}
-                      disabled={!i}
-                      onClick={() => move(i, i - 1)}
-                    >
-                      <ChevronUp />
-                    </button>
-                    <button
-                      type="button"
-                      title="انتقال به پایین"
-                      aria-label={"پایین بردن ویژگی " + (i + 1)}
-                      disabled={i === options.length - 1}
-                      onClick={() => move(i, i + 1)}
-                    >
-                      <ChevronDown />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={"حذف ویژگی " + (f.name || i + 1)}
-                      onClick={() =>
-                        update(options.filter((_, idx) => idx !== i))
-                      }
-                    >
-                      <Trash2 />
-                    </button>
-                  </div>
-                  <div className="field-items">
-                    <label>
-                      نام ویژگی
-                      <input
-                        ref={i === options.length - 1 ? lastName : undefined}
-                        aria-label={"نام ویژگی " + (i + 1)}
-                        value={f.name}
-                        placeholder="مثلاً جنس"
-                        maxLength={60}
-                        onChange={(e) => modify(i, { name: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      نوع نمایش
-                      <select
-                        aria-label={"نمایش ویژگی " + (i + 1)}
-                        value={f.display}
-                        onChange={(e) =>
-                          modify(i, {
-                            display: e.target.value as OptionField["display"],
-                          })
+                <details
+                  className="definition"
+                  key={f.key}
+                  data-field-index={i}
+                >
+                  <FieldSummary
+                    field={f}
+                    index={i}
+                    count={options.length}
+                    move={(j) => move(i, j)}
+                  />
+                  <div className="feature-body">
+                    <div className="field-actions">
+                      <b>ویژگی {fa(i + 1)}</b>
+                      <button
+                        type="button"
+                        title="انتقال به بالا"
+                        aria-label={"بالا بردن ویژگی " + (i + 1)}
+                        disabled={!i}
+                        onClick={() => move(i, i - 1)}
+                      >
+                        <ChevronUp />
+                      </button>
+                      <button
+                        type="button"
+                        title="انتقال به پایین"
+                        aria-label={"پایین بردن ویژگی " + (i + 1)}
+                        disabled={i === options.length - 1}
+                        onClick={() => move(i, i + 1)}
+                      >
+                        <ChevronDown />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={"حذف ویژگی " + (f.name || i + 1)}
+                        onClick={() =>
+                          update(options.filter((_, idx) => idx !== i))
                         }
                       >
-                        <option value="buttons">دکمه‌ای</option>
-                        <option value="select">فهرست کشویی</option>
-                      </select>
-                    </label>
-                    <label>
-                      راهنمای مشتری (اختیاری)
-                      <input
-                        maxLength={300}
-                        value={f.hint}
-                        placeholder="توضیح کوتاه برای انتخاب"
-                        onChange={(e) => modify(i, { hint: e.target.value })}
-                      />
-                    </label>
+                        <Trash2 />
+                      </button>
+                    </div>
+                    <div className="field-items">
+                      <label>
+                        نام ویژگی
+                        <input
+                          ref={i === options.length - 1 ? lastName : undefined}
+                          aria-label={"نام ویژگی " + (i + 1)}
+                          value={f.name}
+                          placeholder="مثلاً جنس"
+                          maxLength={60}
+                          onChange={(e) => modify(i, { name: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        نوع نمایش
+                        <select
+                          aria-label={"نمایش ویژگی " + (i + 1)}
+                          value={f.display}
+                          onChange={(e) =>
+                            modify(i, {
+                              display: e.target.value as OptionField["display"],
+                            })
+                          }
+                        >
+                          <option value="buttons">دکمه‌ای</option>
+                          <option value="select">فهرست کشویی</option>
+                        </select>
+                      </label>
+                      <label>
+                        راهنمای مشتری (اختیاری)
+                        <input
+                          maxLength={300}
+                          value={f.hint}
+                          placeholder="توضیح کوتاه برای انتخاب"
+                          onChange={(e) => modify(i, { hint: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <OptionList
+                      ranged={hasRanges}
+                      shared={!!quantity && settings.tiered}
+                      settings={settings}
+                      field={f.name.trim()}
+                      enable={() => switchMode(true)}
+                      title={f.name || "ویژگی " + fa(i + 1)}
+                      values={f.values}
+                      change={(values, rename) =>
+                        changeOptions(i, values, rename)
+                      }
+                    />
                   </div>
-                  <OptionList
-                    shared={!!quantity && settings.tiered}
-                    settings={settings}
-                    field={f.name.trim()}
-                    enable={() => switchMode(true)}
-                    title={f.name || "ویژگی " + fa(i + 1)}
-                    values={f.values}
-                    change={(values, rename) =>
-                      changeOptions(i, values, rename)
-                    }
-                  />
-                </div>
+                </details>
               ))}
               {options.length > 0 && (
                 <div className="field-more">
@@ -666,10 +954,13 @@ export function ProductForm({
                 </div>
               )}
               {options.length > 0 && (
-                <div className="field-preview">
-                  <strong>
-                    <Eye /> پیش‌نمایش گزینه‌ها
-                  </strong>
+                <details className="field-preview">
+                  <summary className="feature-summary">
+                    <strong>
+                      <Eye /> پیش‌نمایش گزینه‌ها
+                    </strong>
+                    <ChevronDown aria-hidden="true" />
+                  </summary>
                   {options.map((f, i) => (
                     <div key={i}>
                       <b>{f.name || "ویژگی " + fa(i + 1)}</b>
@@ -689,7 +980,7 @@ export function ProductForm({
                       )}
                     </div>
                   ))}
-                </div>
+                </details>
               )}
               {(fields.length > 0 || dirty || rows.length > 1) && (
                 <div className="bar generate">
@@ -722,35 +1013,89 @@ export function ProductForm({
                 )
               )}
             </div>
-            <PriceEditor
-              slug={initial.slug}
-              settings={settings}
-              fields={cleanFields}
-              result={preview}
-              onMode={switchMode}
-              numbered
-            />
-            {!dirty && !autoError && (
-              <Rates
-                key={batch + ":" + shape(fields)}
-                formula={formula}
-                rows={preview.rows}
-                setRows={changeRates}
-                fields={formula ? cleanFields : fields}
+          </div>
+          <div
+            id="product-prices"
+            tabIndex={-1}
+            data-tab="prices"
+            hidden={tab !== "prices"}
+          >
+            {!pendingRun && (
+              <RunActions
+                choose={(mode) => {
+                  setBand(mode);
+                  chooseTab("runs");
+                  requestAnimationFrame(() =>
+                    form.current
+                      ?.querySelector<HTMLInputElement>("#print-tariffs input")
+                      ?.focus(),
+                  );
+                }}
               />
             )}
-          </>
-        )}
-      </div>
-      {mode !== "view" && (
-        <div className="panel save-product">
+            {(dirty || autoError || pendingRun) && (
+              <div className="panel pricing-needs">
+                <p>
+                  {pendingRun
+                    ? "برای ویرایش نرخ‌ها، ابتدا تیراژ نیمه‌کاره را ثبت یا لغو کنید."
+                    : autoError ||
+                      buildError ||
+                      "پس از تغییر ویژگی‌ها، ترکیب‌ها را بسازید تا قیمت هر ردیف قابل ویرایش باشد."}
+                </p>
+                {pendingRun || autoError ? (
+                  <button
+                    type="button"
+                    className="plain"
+                    onClick={() => chooseTab(pendingRun ? "runs" : "features")}
+                  >
+                    {pendingRun ? "ویرایش تیراژ" : "ویرایش ویژگی‌ها"}
+                  </button>
+                ) : (
+                  <button type="button" className="primary" onClick={generate}>
+                    ساخت ترکیب‌ها
+                  </button>
+                )}
+              </div>
+            )}
+            <fieldset disabled={pendingRun}>
+              {!(autoError && hasRanges) && (
+                <PriceEditor
+                  viewRef={priceView}
+                  slug={initial.slug}
+                  settings={settings}
+                  fields={cleanFields}
+                  result={preview}
+                  onMode={switchMode}
+                  numbered
+                >
+                  {!dirty && !autoError && (
+                    <Rates
+                      revealRef={revealRate}
+                      key={batch + ":" + shape(fields)}
+                      formula={formula}
+                      rows={preview.rows}
+                      setRows={changeRates}
+                      fields={formula ? cleanFields : fields}
+                    />
+                  )}
+                </PriceEditor>
+              )}
+            </fieldset>
+          </div>
+        </>
+      )}
+      {mode === "view" ? (
+        tab !== "main" && (
+          <button type="button" onClick={onBack}>
+            <ArrowRight />
+            بازگشت
+          </button>
+        )
+      ) : (
+        <div className="panel save-product product-footer">
           <div className="actions">
-            <button
-              type="submit"
-              className="primary"
-              disabled={dirty || uploading}
-            >
-              ذخیره محصول
+            <button type="submit" className="primary" disabled={uploading}>
+              <Save /> ذخیره محصول
             </button>
             <button type="button" onClick={onBack}>
               انصراف
@@ -758,10 +1103,14 @@ export function ProductForm({
           </div>
           {uploading ? (
             <small>تا پایان بارگذاری عکس‌ها صبر کنید.</small>
-          ) : error ? (
-            <div role="alert">{error}</div>
           ) : (
-            dirty && <small>ابتدا ترکیب‌ها را بسازید.</small>
+            <small>
+              {pendingRun
+                ? "تیراژ در حال ویرایش را ثبت یا لغو کنید."
+                : dirty
+                  ? "ابتدا ترکیب‌ها را بسازید."
+                  : "تغییرات همه بخش‌ها با هم ذخیره می‌شوند."}
+            </small>
           )}
         </div>
       )}

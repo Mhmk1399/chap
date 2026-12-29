@@ -5,19 +5,21 @@ import { turns, type Turn, type Actor } from "@/lib/journey";
 import type { CustomerOrder } from "@/lib/types";
 import s from "./turn-notices.module.css";
 export function TurnNotices({
+  me,
   actor,
   orders,
   open,
 }: {
+  me?: import("@/lib/admin-types").Viewer;
   actor: Actor;
   orders: CustomerOrder[];
   open: (turn: Turn) => Promise<void>;
 }) {
-  const [list, update] = useState(() => turns(orders, actor));
+  const [list, update] = useState(() => turns(orders, actor, me));
   const [expanded, toggle] = useState(false),
     [error, fail] = useState(false);
   useEffect(() => {
-    update(turns(orders, actor));
+    update(turns(orders, actor, me));
     const controller = new AbortController();
     let pending = false;
     async function load() {
@@ -50,7 +52,7 @@ export function TurnNotices({
       controller.abort();
       document.removeEventListener("visibilitychange", load);
     };
-  }, [orders, actor]);
+  }, [orders, actor, me]);
   return (
     <section className={s.root}>
       <button

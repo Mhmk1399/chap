@@ -17,28 +17,38 @@ export async function activeTurns(access: JourneyAccess) {
       status: { $ne: "cancelled" },
       "journeys.0": { $exists: true },
     },
-    "number status journeys.sku journeys.title journeys.steps.title journeys.steps.actor journeys.steps.completedAt journeys.steps.submittedAt journeys.history.to",
+    "number status journeys.sku journeys.title journeys.steps.roleKey journeys.steps.action journeys.steps.title journeys.steps.actor journeys.steps.completedAt journeys.steps.submittedAt journeys.history.to",
   )
     .sort({ updatedAt: -1 })
     .lean();
-  return turns(orders, access.actor);
+  return turns(
+    orders,
+    access.actor,
+    access.actor === "admin" ? access.viewer : undefined,
+  );
 }
-async function staffPhones() {
-  const roles = await Role.distinct("key", { "permissions.orders": "write" });
+async function staffPhones(key?: string) {
+  const keys = await Role.distinct(
+    "key",
+    key
+      ? {
+          key,
+          $or: [
+            { "permissions.orders": "write" },
+            { "permissions.tasks": "write" },
+          ],
+        }
+      : { "permissions.orders": "write" },
+  );
   const records = await User.find(
     {
       active: true,
       phone: /^09\d{9}$/,
       $or: [
         { role: "superadmin" },
-        { role: "admin", "permissions.orders": "write" },
-        {
-          role: {
-            $in: roles.filter(
-              (key) => !["admin", "user", "superadmin"].includes(key),
-            ),
-          },
-        },
+        ...(!key ? [{ role: "admin", "permissions.orders": "write" }] : []),
+        { role: { $in: keys } },
+        { extraRoles: { $in: keys } },
       ],
     },
     "phone",
@@ -59,7 +69,11 @@ export async function notifyTurn(
       "journeys customer.phone",
     ).lean();
     if (!order) return;
-    let staff: Promise<string[]> | undefined;
+    const staff = new Map<string, Promise<string[]>>();
+    function phonesFor(key: string) {
+      if (!staff.has(key)) staff.set(key, staffPhones(key || undefined));
+      return staff.get(key)!;
+    }
     await Promise.all(
       (order.journeys ?? [])
         .filter((j) => sku === undefined || sku === j.sku)
@@ -67,8 +81,10 @@ export async function notifyTurn(
           const current = j.steps.find((s) => !s.completedAt);
           const source = outcome && j.steps[outcome.index];
           const round = j.history?.length ?? 0;
-          const messages = new Map<Actor, string[]>();
-          function add(actor: Actor, message: string) {
+          const messages = new Map<string, string[]>();
+          function add(to: Actor, message: string, key?: string) {
+            const actor =
+              to === "customer" ? "customer" : "staff:" + (key ?? "");
             const list = messages.get(actor) ?? [];
             if (!list.includes(message)) list.push(message);
             messages.set(actor, list);
@@ -95,6 +111,7 @@ export async function notifyTurn(
                 rejected ? Math.max(0, round - 1) : round,
                 outcome.reason,
               ),
+              rejected ? current?.roleKey : source.roleKey,
             );
           }
           if (
@@ -111,6 +128,7 @@ export async function notifyTurn(
                 current.title,
                 round,
               ),
+              current.roleKey,
             );
           }
           await Promise.all(
@@ -118,7 +136,7 @@ export async function notifyTurn(
               const phones =
                 actor === "customer"
                   ? [order.customer.phone]
-                  : await (staff ??= staffPhones());
+                  : await phonesFor(actor.slice(6));
               if (!phones.length) {
                 console.warn("No order manager phone for SMS", number);
                 return;

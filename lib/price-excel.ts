@@ -1,3 +1,4 @@
+import { parseRange } from "./run-range";
 import ExcelJS from "exceljs";
 import { checkAmount, MAX_PRICE } from "./pricing";
 import type { Adjustment } from "@/app/admin/price-editor";
@@ -13,12 +14,22 @@ export type Draft = {
   rules: Rules;
   runs: Map<string, { base: string; rules: Rules }>;
 };
-const kinds = { fixed: "تومان", percent: "درصد", multiplier: "ضریب" };
-const labels = ({ slug, field, columns }: Grid) => [
+const kinds = {
+  unit: "هر عدد",
+  order: "کل سفارش",
+  fixed: "تومان",
+  percent: "درصد",
+  multiplier: "ضریب",
+};
+const labels = ({ slug, field, columns, values }: Grid) => [
   ["محصول", slug || "محصول جدید", field],
   [
     "تیراژ",
-    "قیمت پایه (تومان)",
+    values.some((v) => parseRange(v))
+      ? values.every((v) => parseRange(v))
+        ? "قیمت هر عدد (تومان)"
+        : "بازه: هر عدد / ثابت: کل (تومان)"
+      : "قیمت پایه (تومان)",
     ...columns.flatMap((c) => [c.field + " · " + c.value, "روش"]),
   ],
 ];
@@ -58,7 +69,7 @@ export async function exportPrices(grid: Grid, draft: Draft) {
       line.getCell(4 + j * 2).dataValidation = {
         type: "list",
         allowBlank: true,
-        formulae: ['"تومان,درصد,ضریب"'],
+        formulae: ['"تومان,هر عدد,کل سفارش,درصد,ضریب"'],
         showErrorMessage: true,
         error: "روش را از فهرست انتخاب کنید.",
       };
@@ -100,8 +111,9 @@ export async function exportPrices(grid: Grid, draft: Draft) {
   help.getColumn(1).width = 110;
   for (const text of [
     "نام محصول، عنوان ستون‌ها و ترتیب تیراژها را تغییر ندهید.",
-    "قیمت پایه مبلغ کل تیراژ به تومان است. مبلغ هر گزینه و روش آن را کنار هم وارد کنید.",
+    "برای بازه‌ها قیمت پایه و اثر ثابت گزینه‌ها به ازای هر عدد است. در تیراژ ثابت، مبلغ کل را وارد کنید.",
     "اگر مبلغ گزینه خالی باشد، از پیش‌فرض استفاده می‌شود. برای گزینه رایگان صفر وارد کنید.",
+    "هر عدد در تعداد ضرب می‌شود. کل سفارش یک بار محاسبه می‌شود. تومان مطابق نوع تیراژ است.",
     "روش خالی از پیش‌فرض گرفته می‌شود. برای ده درصد عدد 10 و برای ضریب یک و نیم عدد 1.5 بنویسید.",
     "فقط عدد وارد کنید. برای فرمول‌ها ابتدا نتیجه را به صورت مقدار جای‌گذاری کنید.",
   ])
@@ -149,7 +161,12 @@ export async function importPrices(
     if (read(i, 1) !== name)
       throw new Error("ترتیب یا نام تیراژها تغییر کرده است · ردیف " + i);
     const base = number(read(i, 2));
-    if (index && (!Number.isSafeInteger(base) || base < 1 || base > MAX_PRICE))
+    if (
+      index &&
+      (!Number.isSafeInteger(base) ||
+        base < 1 ||
+        base * (parseRange(name)?.max ?? 1) > MAX_PRICE)
+    )
       throw new Error("قیمت پایه نامعتبر است · " + name);
     if (!index && read(i, 2))
       throw new Error("خانه قیمت پایه ردیف پیش‌فرض باید خالی باشد.");

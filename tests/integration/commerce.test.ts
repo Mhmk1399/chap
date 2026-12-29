@@ -1,3 +1,12 @@
+import { costBreakdown } from "../../lib/pricing";
+import { paymentStage, customerJobs, paymentStep } from "../../lib/journey";
+import { listings, priceCart, storeCartItem } from "../../lib/shop";
+import { takeTask } from "../../lib/work";
+import { mutate, overview } from "../../lib/admin";
+import { owner as root } from "../../lib/access";
+import { Categories } from "../../models/category";
+import { stepComments } from "../../lib/step-comments";
+import { mergePermissions, type Viewer } from "../../lib/admin-types";
 import {
   advanceProduction,
   parseProduction,
@@ -137,10 +146,19 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
     requests = 0;
   const sms: { mobiles: string[]; messageText: string; lineNumber: number }[] =
     [];
+  let hookCalls = 0;
   t.mock.method(
     globalThis,
     "fetch",
     async (url: string, options: RequestInit) => {
+      if (url === "https://ai.example.test/optimize") {
+        hookCalls++;
+        assert.ok((options.body as FormData).get("file") instanceof File);
+        return new Response(new Uint8Array(raw), {
+          status: hookCalls === 1 ? 502 : 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
       if (url === "https://api.sms.ir/v1/send/bulk") {
         sms.push(JSON.parse(String(options.body)));
         return Response.json({ status: 1 });
@@ -150,7 +168,7 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
         return Response.json({
           data: {
             code: 100,
-            authority: ["A", "C", "D"][requests++].repeat(36),
+            authority: ["A", "C", "D", "E"][requests++].repeat(36),
           },
         });
       return verified
@@ -409,7 +427,13 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   await Products.updateOne({ slug: "card" }, { $set: { steps: [] } });
   const customer = { actor: "customer" as const, owner };
   const manager = { actor: "admin" as const };
-  const body = { number: orderNo, sku: "a", index: 0, answers: ["چاپ نمونه"] };
+  const body = {
+    note: " شرح کار ",
+    number: orderNo,
+    sku: "a",
+    index: 0,
+    answers: ["چاپ نمونه"],
+  };
   async function reviewBody(number: string, index: number, round = 0) {
     const journey = (await orderHistory(owner)).find(
       (o) => o.number === number,
@@ -430,6 +454,9 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   await assert.rejects(completeStep(body, manager));
   await assert.rejects(completeStep(next, manager));
   await assert.rejects(completeStep({ ...body, answers: [""] }, customer));
+  await assert.rejects(
+    completeStep({ ...body, note: "x".repeat(1001) }, customer),
+  );
   const results = await Promise.allSettled([
     completeStep(body, customer),
     completeStep(body, customer),
@@ -454,12 +481,19 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   );
   await completeStep({ ...body, round: 1 }, customer);
   await assert.rejects(completeStep(pendingApproval, manager));
-  await completeStep(await reviewBody(orderNo, 0, 1), manager);
+  await completeStep(
+    { ...(await reviewBody(orderNo, 0, 1)), note: "تأیید شد" },
+    manager,
+  );
   await completeStep({ ...next, round: 1 }, manager);
   const saved = (await orderHistory(owner)).find(
     (o) => o.number === orderNo,
   )!.journeys!;
   assert.deepEqual(saved[0].steps[0].answers, body.answers);
+  assert.equal(saved[0].steps[0].note, "شرح کار");
+  assert.equal(saved[0].steps[0].reviewNote, "تأیید شد");
+  assert.equal(saved[0].history?.[0].entries[0].note, "شرح کار");
+
   assert.ok(saved[0].steps[1].completedAt);
   assert.ok(!saved[1].steps[0].completedAt);
   assert.ok(await changeOrder(orderNo, 5, "cancelled"));
@@ -734,4 +768,433 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   assert.ok(!storedJobs[1].steps[0].completedAt);
   assert.ok(await changeOrder(workNumber, 2, "cancelled"));
   await assert.rejects(advanceProduction({ ...work, sku: "b" }, "مدیر"));
+  const agent: Viewer = {
+    id: "press-1",
+    name: "تولید",
+    username: "press",
+    role: "operator",
+    owner: false,
+    permissions: { ...mergePermissions([]), tasks: "write" },
+  };
+  const other: Viewer = {
+    ...agent,
+    id: "designer-1",
+    name: "طراح",
+    role: "design",
+  };
+  await Role.create({
+    name: "طرح",
+    key: "design",
+    permissions: agent.permissions,
+  });
+  await Categories.create({ id: "cards", title: "کارت" });
+  const product = await Products.findOne({ slug: "card" }).lean();
+  assert.ok(product);
+  const updated = {
+    ...product,
+    slug: "new-card",
+    active: true,
+    steps: [
+      { title: "توضیح", actor: "customer", roleKey: "design", fields: [] },
+    ],
+    productionSteps: plan.map((s, i) => ({
+      ...s,
+      roleKey: i ? "design" : "operator",
+    })),
+  };
+  await mutate(
+    { action: "saveProduct", originalSlug: "card", product: updated },
+    root,
+  );
+  const changed = await Products.findOne({ slug: "new-card" }).lean();
+  assert.equal(String(changed?._id), String(product._id));
+  assert.equal(changed?.variants[0].sku, "a");
+  assert.equal(await Products.exists({ slug: "card" }), null);
+  const assignedItems = [{ ...items[0], slug: "new-card" }];
+  const number2 = "CH-ASSIGNED";
+  await submitCart(
+    await Cart.create({ owner, items: assignedItems }),
+    assignedItems,
+    {
+      ...claim,
+      number: number2,
+      production: await productionSnapshot(assignedItems),
+      journeys: await snapshots(assignedItems),
+    },
+  );
+  const assignedStep = { number: number2, sku: "a", index: 0 };
+  const assigned = async (me: Viewer) =>
+    (await overview(me)).tasks.filter((x) => x.number === number2);
+  assert.deepEqual(
+    (await assigned(agent)).map((t) => t.kind),
+    ["production"],
+  );
+  const outsider = { ...other, permissions: mergePermissions([]) };
+  assert.equal((await assigned(outsider)).length, 1);
+  assert.equal((await assigned(outsider))[0].writable, false);
+  const start = { ...assignedStep, kind: "production", action: "start" };
+  await assert.rejects(takeTask(start, other), { status: 403 });
+  await assert.rejects(advanceProduction(assignedStep, agent.name, agent), {
+    status: 409,
+  });
+  const coworker = { ...agent, name: "همکار", id: "press-2" };
+  const claimResults = await Promise.allSettled([
+    takeTask(start, agent),
+    takeTask(start, coworker),
+  ]);
+  assert.equal(claimResults.filter((r) => r.status === "fulfilled").length, 1);
+  const winner = claimResults[0].status === "fulfilled" ? agent : coworker;
+  const loser = winner === agent ? coworker : agent;
+  const shared = (await assigned(outsider))[0];
+  assert.equal(shared.claim?.name, winner.name);
+  assert.equal(shared.job, undefined);
+  await assert.rejects(advanceProduction(assignedStep, loser.name, loser), {
+    status: 409,
+  });
+  const release = {
+    ...start,
+    action: "release",
+    startedAt: shared.claim?.startedAt,
+  };
+  await assert.rejects(takeTask(release, loser), { status: 403 });
+  await takeTask(release, winner);
+  await takeTask(start, agent);
+  await assert.rejects(takeTask(start, coworker), { status: 409 });
+  assert.equal((await overview(agent)).orders.length, 0);
+  await assert.rejects(advanceProduction(assignedStep, other.name, other), {
+    status: 403,
+  });
+  const thread = { ...assignedStep, kind: "production" };
+  await stepComments({ ...thread, text: "توضیح مشتری" }, { owner });
+  await assert.rejects(stepComments(thread, { owner: "different" }), {
+    status: 404,
+  });
+  await assert.rejects(stepComments(thread, { me: other }), { status: 403 });
+  await stepComments({ ...thread, text: "پاسخ تیم" }, { me: agent });
+  assert.equal((await stepComments(thread, { owner })).messages.length, 2);
+  assert.equal(
+    (await stepComments({ ...thread, kind: "journey" }, { owner })).messages
+      .length,
+    0,
+  );
+  await completeStep(
+    { ...assignedStep, answers: [] },
+    { actor: "customer", owner },
+  );
+  await takeTask({ ...start, kind: "journey" }, other);
+  const approval = (await assigned(other))[0];
+  assert.equal(approval.kind, "journey");
+  const approve = {
+    ...assignedStep,
+    decision: "approve",
+    submittedAt: approval.job!.steps[0].submittedAt,
+  };
+  await assert.rejects(
+    completeStep(approve, { actor: "admin", viewer: agent }),
+    { status: 403 },
+  );
+  assert.equal(
+    (await assigned({ ...agent, extraRoles: ["design"] })).length,
+    2,
+  );
+  await completeStep(approve, { actor: "admin", viewer: other });
+  await advanceProduction(assignedStep, agent.name, agent);
+  const followingTask = (await assigned(agent))[0];
+  assert.equal(followingTask.claim, undefined);
+  assert.equal(followingTask.writable, false);
+  await assert.rejects(takeTask({ ...start, index: 1 }, agent), {
+    status: 403,
+  });
+  assert.deepEqual(
+    (await assigned(other)).map((t) => t.index),
+    [1],
+  );
+  await takeTask({ ...start, index: 1 }, other);
+  assert.equal((await assigned(agent))[0].claim?.name, other.name);
+  await advanceProduction({ ...assignedStep, index: 1 }, other.name, other);
+  assert.equal((await assigned(agent)).length, 0);
+  assert.deepEqual(
+    (
+      await Order.findOne({ number: number2 }).lean()
+    )?.production?.[0].steps.map((s) => s.by),
+    [agent.name, other.name],
+  );
+  await assert.rejects(
+    mutate({ action: "deleteRole", key: "design", revision: 0 }, root),
+    { status: 409 },
+  );
+
+  {
+    const value = "100 تا 500 عدد";
+    await mutate(
+      {
+        action: "saveProduct",
+        product: {
+          slug: "fees-card",
+          title: "کارت پوشش",
+          category: "cards",
+          description: "نمونه",
+          active: true,
+          printRuns: { name: "تیراژ", position: 0, values: [value] },
+          fields: [
+            { name: "روکش", values: ["مات"], display: "buttons", hint: "" },
+            { name: "قالب", values: ["گرد"], display: "buttons", hint: "" },
+          ],
+          variants: [
+            {
+              sku: "",
+              runValue: value,
+              options: { روکش: "مات", قالب: "گرد" },
+              price: 1,
+              days: 2,
+            },
+          ],
+          pricing: {
+            base: 0,
+            runField: "تیراژ",
+            rules: [{ field: "روکش", value: "مات", kind: "unit", amount: 300 }],
+            runs: [
+              {
+                value,
+                base: 1000,
+                rules: [
+                  { field: "قالب", value: "گرد", kind: "order", amount: 25001 },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      root,
+    );
+    const product = (await listings(true)).find((p) => p.slug === "fees-card")!;
+    const row = product.variants[0];
+    assert.equal(row.flatFee, 25001);
+    const detail = costBreakdown(product, row, 300, 415001)!;
+    assert.equal(detail.base, 300000);
+    assert.deepEqual(
+      detail.charges.map((r) => r.delta),
+      [90000, 25001],
+    );
+    assert.equal(product.pricing, undefined);
+
+    assert.equal(priceCart([product], [row.sku], [300]).total, 415001);
+  }
+  const band = "1000 تا 1500 عدد";
+  await mutate(
+    {
+      action: "saveProduct",
+      product: {
+        slug: "bulk",
+        title: "کارت بازه‌ای",
+        category: "cards",
+        description: "نمونه",
+        active: true,
+        printRuns: { name: "تیراژ", position: 0, values: [band] },
+        fields: [],
+        variants: [{ sku: "", runValue: band, options: {}, price: 1, days: 2 }],
+        pricing: {
+          base: 0,
+          runField: "تیراژ",
+          rules: [],
+          runs: [{ value: band, base: 10000, rules: [] }],
+        },
+      },
+    },
+    root,
+  );
+  const published = (await listings()).find((p) => p.slug === "bulk")!;
+  assert.equal(published.variants.length, 1);
+  assert.equal(published.variants[0].price, 10000000);
+  assert.equal(published.runPrices?.[0].base, 10000);
+  const cartFor = (q: number) =>
+    priceCart([published], [published.variants[0].sku], [q]).items[0];
+  const initialLine = cartFor(1000);
+  await storeCartItem(owner, { ...initialLine, files: items[0].files });
+  await storeCartItem(owner, cartFor(1200));
+  const bulkDraft = await Cart.findOne({ owner }).lean().orFail();
+  assert.equal(bulkDraft.items.length, 1);
+  assert.equal(bulkDraft.items[0].files?.[0].id, "file");
+  assert.equal(bulkDraft.items[0].quantity, 1200);
+  assert.equal(bulkDraft.items[0].options["تیراژ"], "1200 عدد");
+  const bulkCheck = priceCart(
+    await listings(),
+    bulkDraft.items.map((i) => i.sku),
+    bulkDraft.items.map((i) => i.quantity),
+  );
+  assert.equal(bulkCheck.total, 12000000);
+  await submitCart(bulkDraft, bulkDraft.items, {
+    ...claim,
+    number: "CH-BULK",
+    total: bulkCheck.total,
+  });
+  const bulkOrder = await Order.findOne({ number: "CH-BULK" }).lean().orFail();
+  assert.equal(bulkOrder.items[0].quantity, 1200);
+  assert.equal(bulkOrder.items[0].price, 12000000);
+  const payNumber = "CH-000000000099";
+  expectedRials = 240000;
+  verified = false;
+  const payAction = {
+    action: "payment",
+    actor: "admin",
+    fields: [{}],
+    completedAt: "forged",
+  };
+  const prepare = { actor: "admin", title: "بررسی", fields: [] };
+  const workflow = parseSteps([
+    prepare,
+    payAction,
+    { ...prepare, title: "تأیید نهایی", rejectTo: 0 },
+  ]);
+  assert.deepEqual(workflow[1], paymentStep());
+  assert.throws(() => parseSteps([payAction, payAction]));
+  assert.throws(() => parseSteps([payAction, { ...prepare, rejectTo: 0 }]));
+  await Products.updateOne({ slug: "new-card" }, { $set: { steps: workflow } });
+  const paymentJobs = await snapshots(assignedItems);
+  assert.equal(paymentJobs[0].steps[1].action, "payment");
+  paymentJobs.push({
+    sku: "b",
+    title: "قلم دوم",
+    steps: [paymentStep(), workflow[0]],
+  });
+  const payingCart = await Cart.create({ owner, items: lineItems });
+  await submitCart(payingCart, lineItems, {
+    ...claim,
+    number: payNumber,
+    delivery: quote.delivery,
+    total: 24000,
+    journeys: paymentJobs,
+  });
+  const paymentOrder = () =>
+    Order.findOne({ number: payNumber }).lean().orFail();
+  const taskData = { number: payNumber, sku: "a", answers: [] };
+  assert.equal(paymentStage((await paymentOrder()).journeys), "waiting");
+  assert.equal(customerJobs((await paymentOrder()).journeys).length, 0);
+  await assert.rejects(beginForOwner(owner, payNumber), { status: 409 });
+  await completeStep({ ...taskData, index: 0 }, manager);
+  const due = await paymentOrder();
+  assert.equal(paymentStage(due.journeys), "ready");
+  assert.equal(customerJobs(due.journeys).length, 1);
+  await assert.rejects(completeStep({ ...taskData, index: 1 }, customer), {
+    status: 403,
+  });
+  await assert.rejects(completeStep({ ...taskData, index: 1 }, manager), {
+    status: 403,
+  });
+  await beginForOwner(owner, payNumber);
+  const token = "E".repeat(36);
+  assert.equal(await verifyPayment(token), false);
+  assert.equal(paymentStage((await paymentOrder()).journeys), "ready");
+  verified = true;
+  assert.equal(await verifyPayment(token), true);
+  assert.equal(await verifyPayment(token), true);
+  const settled = await paymentOrder();
+  assert.equal(settled.revision, due.revision + 1);
+  assert.equal(paymentStage(settled.journeys), "paid");
+  assert.equal(
+    settled.journeys![0].steps[1].completedAt,
+    settled.journeys![1].steps[0].completedAt,
+  );
+  await assert.rejects(beginForOwner(owner, payNumber), { status: 409 });
+  await completeStep(
+    {
+      number: payNumber,
+      sku: "a",
+      index: 2,
+      decision: "reject",
+      reason: "اصلاح",
+    },
+    manager,
+  );
+  assert.ok((await paymentOrder()).journeys![0].steps[1].completedAt);
+  await completeStep({ ...taskData, index: 0, round: 1 }, manager);
+  assert.equal(
+    (await paymentOrder()).journeys![0].steps.findIndex((s) => !s.completedAt),
+    2,
+  );
+  assert.equal(await Payment.countDocuments({ order: settled._id }), 1);
+  process.env.ARTWORK_AI_HOOK_URL = "https://ai.example.test/optimize";
+  const art = {
+    action: "artwork",
+    artwork: {
+      productionRole: "press",
+      designRole: "studio",
+      aiFee: 1200,
+      designFee: 3400,
+    },
+  };
+  assert.throws(() => parseSteps([payAction, art]));
+  for (const [i, choice] of ["ready", "design", "ai"].entries()) {
+    const number = "CH-00000000012" + i;
+    const steps = parseSteps([art, payAction]);
+    await submitCart(await Cart.create({ owner, items }), items, {
+      ...claim,
+      number,
+      total: 24000,
+      journeys: [{ sku: "a", title: "کارت", steps }],
+    });
+    const load = () => Order.findOne({ number }).lean().orFail();
+    const start = await load();
+    const file = new File([new Uint8Array(raw)], "proof.png", {
+      type: "image/png",
+    });
+    const task = { number, sku: "a", index: 0 };
+    if (choice === "ready") {
+      await completeStep(
+        { ...task, choice: "ai" },
+        customer,
+        new Map([[0, file]]),
+      );
+      const first = (await load()).journeys![0].steps[0];
+      await completeStep(
+        {
+          ...task,
+          submittedAt: first.submittedAt,
+          decision: "reject",
+          reason: "اصلاح",
+        },
+        manager,
+      );
+      assert.equal((await load()).journeys![0].steps[0].choice, undefined);
+      Object.assign(task, { round: 1 });
+    }
+
+    await completeStep(
+      { ...task, choice, brief: "طرح" },
+      customer,
+      choice === "design" ? undefined : new Map([[0, file]]),
+    );
+    const submitted = (await load()).journeys![0].steps[0];
+    assert.equal(submitted.roleKey, choice === "design" ? "studio" : "press");
+    assert.equal(hookCalls, 0);
+    const approve = {
+      ...task,
+      submittedAt: submitted.submittedAt,
+      decision: "approve",
+    };
+    if (choice !== "ready") {
+      await assert.rejects(completeStep(approve, manager));
+      assert.equal((await load()).total, start.total);
+    }
+    await completeStep(
+      approve,
+      manager,
+      choice === "design" ? new Map([[1, file]]) : undefined,
+    );
+    const done = await load();
+    assert.equal(done.total, start.total + [0, 3400, 1200][i]);
+    assert.equal(
+      done.items[0].price,
+      start.items[0].price + [0, 3400, 1200][i],
+    );
+    assert.equal(done.items[0].serviceFee ?? 0, [0, 3400, 1200][i]);
+
+    assert.equal(paymentStage(done.journeys), "ready");
+    assert.equal(
+      done.journeys![0].steps[0].files?.some((f) => f.field === 1),
+      choice !== "ready",
+    );
+    await assert.rejects(completeStep(approve, manager));
+  }
+  assert.equal(hookCalls, 2);
 });

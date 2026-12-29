@@ -1,3 +1,5 @@
+import { assignment } from "./work";
+import { stepAccess, type Viewer } from "./admin-types";
 import { Products } from "@/models/product";
 import { Order } from "@/models/order";
 import { Problem } from "./http";
@@ -16,7 +18,11 @@ export function parseProduction(value: unknown): ProductionStep[] {
       throw new Problem(
         "عنوان یا توضیحات مرحله تولید " + (i + 1) + " معتبر نیست.",
       );
-    return { title: s.title.trim(), description: s.description.trim() };
+    return {
+      ...assignment(s.roleKey),
+      title: s.title.trim(),
+      description: s.description.trim(),
+    };
   });
 }
 export async function productionSnapshot(items: CartItem[]) {
@@ -34,6 +40,7 @@ export async function productionSnapshot(items: CartItem[]) {
 export async function advanceProduction(
   data: Record<string, unknown>,
   by: string,
+  viewer?: Viewer,
 ) {
   const { number, sku, index, note = "" } = data;
   if (
@@ -59,6 +66,19 @@ export async function advanceProduction(
     );
   if (order.production?.[pos]?.steps.findIndex((s) => !s.completedAt) !== index)
     throw conflict();
+  if (
+    viewer &&
+    !stepAccess(
+      viewer,
+      "production",
+      order.production![pos].steps[index].roleKey,
+      true,
+    )
+  )
+    throw new Problem("این مرحله به نقش شما واگذار نشده است.", 403);
+  const claim = order.production![pos].steps[index].claim;
+  if (viewer && (!claim || claim.userId !== viewer.id))
+    throw new Problem("ابتدا مسئولیت این کار را بگیرید.", 409);
   const path = "production." + pos + ".steps." + index;
   const saved = await Order.updateOne(
     {

@@ -1,3 +1,4 @@
+import { parseRange, digitsOnly } from "@/lib/run-range";
 import { useState } from "react";
 import { Calculator, Info } from "lucide-react";
 import { fa, money } from "@/components/store";
@@ -6,20 +7,34 @@ import type { OptionField, PriceRule, Pricing } from "@/lib/types";
 import type { Rate } from "./product-rates";
 
 const hints = {
+  unit: "این مبلغ برای هر عدد است و قبل از درصد و ضریب محاسبه می‌شود.",
+  order:
+    "این مبلغ بعد از درصد و ضریب، فقط یک بار به جمع این ردیف محصول اضافه می‌شود.",
   fixed: "مبلغ ثابت به قیمت پایه اضافه می‌شود. برای تخفیف عدد منفی بزنید.",
   percent:
     "درصد روی مجموع قیمت پایه و مبالغ ثابت اعمال می‌شود. برای تخفیف عدد منفی بزنید.",
   multiplier:
     "ضریب در مبلغ پس از درصدها ضرب می‌شود. ۱ یعنی بدون تغییر و ۱٫۵ یعنی یک‌ونیم برابر.",
 };
-const samples = { fixed: 20000, percent: 10, multiplier: 1.5 };
+const samples = {
+  unit: 500,
+  order: 50000,
+  fixed: 20000,
+  percent: 10,
+  multiplier: 1.5,
+};
 function description(kind: PriceRule["kind"], amount: number) {
   if (kind === "multiplier") return "ضرب در " + fa(amount);
   if (!amount) return "بدون تغییر";
   return (
     (amount > 0 ? "افزایش " : "کاهش ") +
-    (kind === "fixed"
-      ? money(Math.abs(amount))
+    (kind !== "percent"
+      ? money(Math.abs(amount)) +
+        (kind === "unit"
+          ? " برای هر عدد"
+          : kind === "order"
+            ? " برای کل سفارش"
+            : "")
       : fa(Math.abs(amount)) + " درصد")
   );
 }
@@ -44,10 +59,14 @@ export function PriceHint({
         base: start,
         rules: [{ field: "گزینه", value: "نمونه", kind, amount: change }],
       },
-      { گزینه: "نمونه" },
+      { گزینه: "نمونه", تیراژ: "۱۰۰ عدد" },
     );
     example =
-      (illustrative ? "مثال" : "این گزینه به‌تنهایی") +
+      (kind === "unit" || kind === "order"
+        ? "مثال برای ۱۰۰ عدد"
+        : illustrative
+          ? "مثال"
+          : "این گزینه به‌تنهایی") +
       " · " +
       description(kind, change) +
       " روی " +
@@ -78,6 +97,7 @@ export function CombinationPreview({
   pricing: Pricing | null;
 }) {
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [testCount, setCount] = useState<string>();
   const first = rows.find((row) => row.active !== false) ?? rows[0];
   if (!fields.length || !first) return null;
   const options = Object.fromEntries(
@@ -94,6 +114,16 @@ export function CombinationPreview({
   const run = pricing?.runs?.find(
     (r) => r.value === options[pricing.runField!],
   );
+  const band = run ? parseRange(run.value) : null;
+  const count = band ? Number(digitsOnly(testCount ?? String(band.min))) : 0;
+  const valid =
+    !band ||
+    (/^\d+$/.test(digitsOnly(testCount ?? String(band.min))) &&
+      Number.isSafeInteger(count) &&
+      count >= band.min &&
+      count <= band.max);
+  const fee = row?.flatFee ?? 0;
+  const unit = band && row?.price ? (Number(row.price) - fee) / band.min : 0;
   const selected = (
     pricing && run ? runPricing(pricing, run) : pricing
   )?.rules.filter((r) => options[r.field] === r.value);
@@ -115,9 +145,10 @@ export function CombinationPreview({
               <select
                 aria-label={"آزمایش " + f.name}
                 value={options[f.name]}
-                onChange={(e) =>
-                  setChosen({ ...options, [f.name]: e.target.value })
-                }
+                onChange={(e) => {
+                  setChosen({ ...options, [f.name]: e.target.value });
+                  if (f.name === pricing?.runField) setCount(undefined);
+                }}
               >
                 {f.values.map((v) => (
                   <option key={v} value={v}>
@@ -128,7 +159,7 @@ export function CombinationPreview({
               {pricing && (
                 <small>
                   {run && pricing.runField === f.name
-                    ? "پایه " + money(run.base)
+                    ? (band ? "پایه هر عدد " : "پایه ") + money(run.base)
                     : rule
                       ? description(rule.kind, rule.amount)
                       : "بدون تغییر"}
@@ -137,15 +168,42 @@ export function CombinationPreview({
             </label>
           );
         })}
+        {band && (
+          <label>
+            تعداد نمونه
+            <input
+              dir="ltr"
+              inputMode="numeric"
+              value={testCount ?? String(band.min)}
+              onFocus={(e) => e.target.select()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.preventDefault();
+              }}
+              onChange={(e) => setCount(e.target.value)}
+            />
+            <small>
+              {fa(band.min)} تا {fa(band.max)} عدد
+            </small>
+          </label>
+        )}
       </div>
       <div className="sample-total" aria-live="polite">
-        <span>قیمت کل تیراژ</span>
+        <span>
+          {band && unit > 0 && valid && row?.active !== false
+            ? fa(count) +
+              " عدد × " +
+              money(unit) +
+              (fee ? " + (" + money(fee) + ")" : "")
+            : "قیمت کل تیراژ"}
+        </span>
         <strong>
           {!row || row.active === false
             ? "این ترکیب فعال نیست"
             : !pricing || !row.price
               ? "قیمت پایه و اثر گزینه‌ها را بررسی کنید"
-              : money(Number(row.price))}
+              : !valid
+                ? "تعداد خارج از بازه است"
+                : money(band ? unit * count + fee : Number(row.price))}
         </strong>
       </div>
     </section>

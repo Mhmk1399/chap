@@ -68,7 +68,7 @@ schema.index({ status: 1, submittedAt: -1 });
 if (
   process.env.NODE_ENV === "development" &&
   models.Order &&
-  !models.Order.schema.path("production")
+  !models.Order.schema.path("journeys.steps.reviewNote")
 )
   models.Order.db.deleteModel("Order");
 export const Order =

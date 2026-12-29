@@ -5,7 +5,7 @@ import { saveHero } from "@/lib/hero-store";
 import { heroLimit, maxSlides } from "@/lib/hero";
 export function POST(req: Request) {
   return endpoint(async () => {
-    if (!(await requireAdmin()).owner) forbidden();
+    if ((await requireAdmin()).permissions.hero !== "write") forbidden();
     const origin = req.headers.get("origin");
     if (origin && new URL(origin).host !== req.headers.get("host")) forbidden();
     if (req.headers.get("x-hero-editor") !== "1") forbidden();

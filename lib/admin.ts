@@ -1,10 +1,12 @@
+import { parseRange } from "./run-range";
+import { stepRoles, validateRoles, workQueue } from "./work";
 import {
   listPayments,
   listShipments,
   checkPayment,
   updateShipment,
 } from "./admin-commerce";
-import { journeySmsConfigured } from "./gateways";
+import { gateway, journeySmsConfigured } from "./gateways";
 import { parseProduction } from "./production";
 import { parseSteps } from "./journey-store";
 import { forCalculation, forStorage, runNumber } from "./product-runs";
@@ -13,7 +15,7 @@ import { shippingConfig, saveShipping } from "./checkout";
 import { Order } from "@/models/order";
 import { orderHistory, changeOrder } from "./orders";
 import { Categories } from "@/models/category";
-import { compilePricing, validatePricing } from "./pricing";
+import { compileQuote, validatePricing } from "./pricing";
 import type { OptionField, Variant } from "./types";
 import { parseImages, saveWithImages, discardImages } from "./media";
 import {
@@ -24,7 +26,7 @@ import {
   MAX_VARIANTS,
 } from "./variants";
 import { User, Role } from "@/models/user";
-import { authorize, forbidden } from "./access";
+import { authorize, forbidden, parsePermissions } from "./access";
 import { manageUser, manageRole } from "./users";
 import type { Viewer } from "./admin-types";
 import { isDeepStrictEqual } from "node:util";
@@ -66,13 +68,18 @@ const conflict = () =>
 
 // Prices are materialized from server-validated rules, never from a browser total.
 function priceRows(raw: unknown, fields: OptionField[], variants: Variant[]) {
-  if (raw == null) return null;
+  for (const row of variants) delete row.flatFee;
+  if (raw == null) {
+    if (quantityField(fields)?.values.some((v) => parseRange(v)))
+      throw new Problem("برای تیراژ بازه‌ای، قیمت هر عدد را وارد کنید.");
+    return null;
+  }
   try {
     const pricing = validatePricing(raw, fields);
-    const quote = compilePricing(pricing);
+    const quote = compileQuote(pricing);
     for (const row of variants) {
       try {
-        row.price = quote(row.options);
+        Object.assign(row, quote(row.options));
       } catch (e) {
         if (row.active !== false) throw e;
         row.price = 0;
@@ -225,6 +232,7 @@ export function parseProduct(
 
 export async function overview(me: Viewer) {
   const p = me.permissions;
+  const choices = await stepRoles();
   const seeProducts = p.products !== "none",
     seePrices = p.prices !== "none",
     seeCategories = p.categories !== "none";
@@ -237,6 +245,8 @@ export async function overview(me: Viewer) {
     payments,
     shipments,
     shipping,
+    tasks,
+    productionOrders,
   ] = await Promise.all([
     seeCategories || seeProducts
       ? Categories.find({}, "-_id id title").sort({ title: 1 }).lean()
@@ -253,7 +263,7 @@ export async function overview(me: Viewer) {
     me.owner
       ? User.find(
           { role: { $ne: "superadmin" } },
-          "-_id username phone role name active permissions revision",
+          "-_id username phone role extraRoles name active permissions revision",
         )
           .sort({ username: 1 })
           .lean()
@@ -266,9 +276,23 @@ export async function overview(me: Viewer) {
     p.payments !== "none" ? listPayments() : [],
     p.shipments !== "none" ? listShipments() : [],
     p.shipping !== "none" ? shippingConfig() : undefined,
+    workQueue(me, choices),
+    p.production === "none"
+      ? []
+      : Order.find(
+          { "production.0": { $exists: true } },
+          "-_id number status items.title items.sku items.options customer.name production",
+        )
+          .sort({ submittedAt: -1 })
+          .lean(),
   ]);
   return {
     me,
+    tasks,
+    stepRoles: choices,
+    productionOrders,
+    aiReady: process.env.ARTWORK_AI_HOOK_URL?.startsWith("https://") ?? false,
+    paymentReady: !!gateway(),
     journeySmsReady: journeySmsConfigured(),
     payments,
     shipments,
@@ -277,14 +301,21 @@ export async function overview(me: Viewer) {
     userCount: me.owner
       ? users.length + (await User.countDocuments({ role: "superadmin" }))
       : 0,
-    users: users.map((u) => ({ ...u, username: u.username ?? u.phone })),
+    users: users.map((u) => ({
+      ...u,
+      permissions: u.permissions ? parsePermissions(u.permissions) : undefined,
+      username: u.username ?? u.phone,
+    })),
     roles: me.owner
-      ? await Role.find({}, "-_id key name permissions revision")
-          .sort({ name: 1 })
-          .lean()
+      ? (
+          await Role.find({}, "-_id key name permissions revision")
+            .sort({ name: 1 })
+            .lean()
+        ).map((r) => ({ ...r, permissions: parsePermissions(r.permissions) }))
       : [],
     orders: orders.map((o) => ({
       ...o,
+      production: undefined,
       paidRef: p.payments === "none" ? undefined : o.paidRef,
       tracking: p.shipments === "none" ? undefined : o.tracking,
     })),
@@ -304,7 +335,11 @@ export async function overview(me: Viewer) {
       ...(!seePrices ? { pricing: undefined } : {}),
       variants: seePrices
         ? product.variants
-        : product.variants.map((v) => ({ ...v, price: 0, days: 0 })),
+        : product.variants.map(({ flatFee, ...v }) => ({
+            ...v,
+            price: 0,
+            days: 0,
+          })),
     })),
   };
 }
@@ -421,7 +456,12 @@ async function change(data: Input, me: Viewer) {
           };
         });
       }
-      const stored = await Products.findOne({ slug: text(raw.slug) }).lean();
+      const slug = text(raw.slug, 80);
+      const original =
+        raw.revision === undefined ? slug : text(data.originalSlug ?? slug, 80);
+      if (original !== slug && (await Products.exists({ slug })))
+        throw new Problem("نشانی محصول تکراری است.", 409);
+      const stored = await Products.findOne({ slug: original }).lean();
       const existing = stored && forCalculation(forStorage(stored));
       const creating = raw.revision === undefined;
       if (creating && existing)
@@ -435,7 +475,11 @@ async function change(data: Input, me: Viewer) {
         if (!existing) forbidden();
         const expected =
           me.permissions.prices === "none"
-            ? existing.variants.map((v) => ({ ...v, price: 0, days: 0 }))
+            ? existing.variants.map(({ flatFee, ...v }) => ({
+                ...v,
+                price: 0,
+                days: 0,
+              }))
             : existing.variants;
         if (
           raw.variants !== undefined &&
@@ -459,6 +503,7 @@ async function change(data: Input, me: Viewer) {
       if (existing?.fields && raw.fields === undefined)
         raw.fields = existing.fields;
       const product = forStorage(parseProduct(raw, existing ?? undefined));
+      await validateRoles(product);
       if (!(await Categories.exists({ id: product.category })))
         throw new Problem("یک دسته معتبر انتخاب کنید.");
       await saveWithImages(

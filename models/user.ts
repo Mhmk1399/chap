@@ -13,7 +13,15 @@ const permissions = new Schema(
       k,
       {
         ...required,
-        ...(["payments", "shipments", "shipping"].includes(k)
+        ...([
+          "payments",
+          "shipments",
+          "shipping",
+          "tasks",
+          "production",
+          "hero",
+          "seller",
+        ].includes(k)
           ? { default: "none" }
           : {}),
         enum: k === "dashboard" ? ["none", "read"] : ["none", "read", "write"],
@@ -23,6 +31,7 @@ const permissions = new Schema(
   { _id: false },
 );
 export type UserRecord = {
+  extraRoles?: string[];
   name: string;
   phone?: string;
   username?: string;
@@ -46,6 +55,7 @@ const schema = new Schema<UserRecord>(
       match: /^[a-z][a-z0-9_-]{2,31}$/,
     },
     role: { ...required, default: "user", index: true },
+    extraRoles: { type: [String], default: undefined },
     permissions: {
       type: permissions,
       required: function (this: UserRecord): boolean {
@@ -75,6 +85,14 @@ schema.pre("validate", function () {
   )
     this.invalidate("role", "نقش رزرو شده است.");
 });
+if (
+  process.env.NODE_ENV === "development" &&
+  models.User &&
+  !models.User.schema.path("extraRoles")
+) {
+  models.User.db.deleteModel("User");
+  if (models.Role) models.Role.db.deleteModel("Role");
+}
 export const User =
   (models.User as Model<UserRecord>) || model<UserRecord>("User", schema);
 export default User;

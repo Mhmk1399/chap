@@ -1,21 +1,28 @@
 import type { OptionField, Variant } from "./types";
+import { digitsOnly, parseRange, rangeRate, rangeTotal } from "./run-range";
+export { digitsOnly } from "./run-range";
 
-export function digitsOnly(value: string) {
-  return value
-    .replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) % 16))
-    .replace(/[٬,،\s]/g, "");
-}
-
-export function quantityField(fields: OptionField[]) {
+export function quantityName(names: string[]) {
   return (
-    fields.find((f) => /تیراژ/.test(f.name)) ??
-    fields.find((f) => /^تعداد(?:\s+(?:چاپ|نسخه|کارت|برگ|عدد))?$/.test(f.name))
+    names.find((n) => /تیراژ/.test(n)) ??
+    names.find((n) => /^تعداد(?:\s+(?:چاپ|نسخه|کارت|برگ|عدد))?$/.test(n))
   );
+}
+export function quantityField(fields: OptionField[]) {
+  const name = quantityName(fields.map((f) => f.name));
+  return fields.find((f) => f.name === name);
 }
 export function printRun(fields: OptionField[], row: Variant) {
   const field = quantityField(fields);
   if (!field) return null;
   const text = digitsOnly(row.options[field.name] ?? "");
+  const range = parseRange(text);
+  if (range)
+    return {
+      quantity: range.min,
+      unit: "عدد",
+      unitPrice: row.price / range.min,
+    };
   const match = text.match(/^(\d+)(عدد|برگ|نسخه|قطعه|جلد|کارت)?$/);
   if (!match) return null;
   const quantity = Number(match[1]);
@@ -23,13 +30,30 @@ export function printRun(fields: OptionField[], row: Variant) {
   return { quantity, unit: match[2] ?? "عدد", unitPrice: row.price / quantity };
 }
 
-export function bestPrintRun(fields: OptionField[], rows: Variant[]) {
+export function bestPrintRun(
+  fields: OptionField[],
+  rows: Variant[],
+  budget?: number,
+) {
+  const name = quantityField(fields)?.name;
   let best: { quantity: number; unit: string; row: Variant } | null = null;
   for (const row of rows) {
     if (row.active === false) continue;
     const run = printRun(fields, row);
     if (!run) return null;
-    const { quantity, unit } = run;
+    const { unit } = run;
+    const range = name && parseRange(row.options[name] ?? "");
+    const quantity =
+      range && budget !== undefined
+        ? Math.min(
+            range.max,
+            Math.floor(
+              (budget - (row.flatFee ?? 0)) / rangeRate(row, range.min),
+            ),
+          )
+        : run.quantity;
+    if (quantity < run.quantity || (budget !== undefined && row.price > budget))
+      continue;
     if (
       !best ||
       quantity > best.quantity ||
@@ -41,7 +65,11 @@ export function bestPrintRun(fields: OptionField[], rows: Variant[]) {
 }
 
 // Build comparison groups before search, range filtering or pagination.
-export function comparePrintRuns(fields: OptionField[], rows: Variant[]) {
+export function comparePrintRuns(
+  fields: OptionField[],
+  rows: Variant[],
+  quantities?: Map<Variant, number>,
+) {
   type Run = NonNullable<ReturnType<typeof printRun>>;
   const results = new Map<
     Variant,
@@ -56,6 +84,12 @@ export function comparePrintRuns(fields: OptionField[], rows: Variant[]) {
     if (row.active === false) continue;
     const run = printRun(fields, row);
     if (!run) continue;
+    const n = quantities?.get(row);
+    if (n && n !== run.quantity) {
+      run.quantity = n;
+      run.unitPrice = rangeTotal(row, name, n) / n;
+    }
+
     const key = JSON.stringify([
       run.unit,
       ...others.map((f) => row.options[f.name]),
@@ -76,7 +110,7 @@ export function comparePrintRuns(fields: OptionField[], rows: Variant[]) {
     if (run.quantity > base.quantity && base.unitPrice > 0) {
       run.comparison = {
         quantity: base.quantity,
-        amount: Math.round(base.unitPrice * run.quantity - row.price),
+        amount: Math.round((base.unitPrice - run.unitPrice) * run.quantity),
         percent: (100 * (base.unitPrice - run.unitPrice)) / base.unitPrice,
       };
     }

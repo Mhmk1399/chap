@@ -1,14 +1,8 @@
-import { comparePrintRuns, quantityField, digitsOnly } from "./print-quantity";
+import { comparePrintRuns, quantityField } from "./print-quantity";
 import { fieldsFor } from "./variants";
 import type { Product, Variant } from "./types";
-
-export function runNumber(label: string) {
-  const match = digitsOnly(label).match(
-    /^(\d+)(?:عدد|برگ|نسخه|قطعه|جلد|کارت)?$/,
-  );
-  const value = Number(match?.[1]);
-  return Number.isSafeInteger(value) && value > 0 ? value : 0;
-}
+import { parseRange } from "./run-range";
+export { runNumber } from "./run-range";
 
 // Only the combination calculator and existing order snapshots use a flat selection.
 export function forCalculation<T extends Product>(product: T): T {
@@ -59,9 +53,15 @@ export function runChoices(
   product: Product,
   field: ReturnType<typeof quantityField>,
   selected?: Variant,
+  quantity?: number,
 ) {
   if (!field) return [];
-  const bases = new Map(product.runPrices?.map((r) => [r.value, r.base]));
+  const bases = new Map(
+    product.runPrices?.map((r) => [
+      r.value,
+      r.base * (parseRange(r.value)?.min ?? 1),
+    ]),
+  );
   const groups = new Map<string, typeof product.variants>();
   for (const v of product.variants) {
     if (v.active === false) continue;
@@ -83,12 +83,23 @@ export function runChoices(
       : (rows.find((v) => v.price === base) ?? lowest);
     const total = selected
       ? target
-      : { ...lowest, price: base ?? lowest.price };
+      : {
+          ...lowest,
+          ...(base !== undefined ? { price: base, flatFee: undefined } : {}),
+        };
     return [{ value, base, target, total, rows }];
   });
+  const counts = new Map<Variant, number>();
+  if (quantity)
+    for (const choice of choices) {
+      const b = parseRange(choice.value);
+      if (choice.total && b && quantity >= b.min && quantity <= b.max)
+        counts.set(choice.total, quantity);
+    }
   const metrics = comparePrintRuns(
     [field],
     choices.flatMap((c) => (c.total ? [c.total] : [])),
+    counts,
   );
   const best = new Map<string, Variant>();
   for (const [row, run] of metrics) {

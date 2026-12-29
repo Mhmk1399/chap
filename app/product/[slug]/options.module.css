@@ -61,26 +61,56 @@
   border-radius: 12px;
   margin: 22px 0 14px;
 }
-.summary dl {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
+.breakdown {
   font-size: 14px;
-  margin: 0 0 14px;
-  padding-bottom: 14px;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
-.summary dl div {
+.breakdown .detailHead,
+.breakdown li,
+.average {
   display: flex;
-  gap: 5px;
+  justify-content: space-between;
+  align-items: baseline;
   flex-wrap: wrap;
+  gap: 4px 12px;
 }
-.summary dt {
+.breakdown .detailHead {
+  font-size: 16px;
+  padding-bottom: 10px;
+}
+.breakdown .detailHead span,
+.breakdown small,
+.breakdown li span,
+.average,
+.breakdown p {
+  font-size: 13px;
   color: var(--muted);
 }
-.summary dd {
+.breakdown ul {
+  list-style: none;
+  padding: 0;
   margin: 0;
-  font-weight: 650;
+}
+.breakdown li,
+.average {
+  padding: 10px 0;
+  border-top: 1px dashed var(--line);
+  overflow-wrap: anywhere;
+}
+.breakdown li div {
+  flex: 1 1 125px;
+}
+.breakdown li b {
+  margin-inline-start: auto;
+}
+.breakdown small {
+  display: block;
+  margin-top: 3px;
+}
+.breakdown p {
+  margin: 0 0 10px;
 }
 .summary .total {
   margin: 0;
@@ -175,4 +205,100 @@
   font-size: 11px;
   line-height: 1.6;
   white-space: nowrap;
+}
+.orderCount {
+  display: grid;
+  grid-template-columns: minmax(110px, 32%) minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  margin-block: 4px 12px;
+  color: var(--white);
+  background: var(--navy);
+  border-radius: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  color: var(--muted);
+  background: var(--white);
+  border-radius: 8px;
+  cursor: text;
+}
+.entry:focus-within {
+  outline: 2px solid var(--ice);
+  outline-offset: 3px;
+}
+.entry input {
+  min-width: 0;
+  width: 100%;
+  color: var(--navy);
+  font-size: 20px;
+  font-weight: 750;
+  border: none;
+  padding: 0;
+  text-align: center;
+  outline: none;
+}
+.orderCount span {
+  font-size: 14px;
+}
+.orderCount strong {
+  display: block;
+  font-size: 17px;
+}
+.orderCount div span {
+  color: var(--hero-description);
+}
+@media (max-width: 470px) {
+  .orderCount {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .orderCount div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 2px 8px;
+  }
+}
+.entry span {
+  flex: none;
+}
+.configuration .runPicker .choices[data-bands="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 390px;
+  padding: 0;
+}
+.configuration .runPicker .choices[data-bands="true"] button {
+  padding: 10px 14px;
+  align-content: center;
+  gap: 4px;
+}
+.configuration .runPicker .choices[data-bands="true"] button:focus-visible {
+  outline-offset: -4px;
+}
+.configuration .runPicker .choices[data-bands="true"] button:hover {
+  border-color: var(--ocean);
+}
+.tariffLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.runPicker button .tariffLine span {
+  margin: 0;
+  font-size: 13px;
+}
+.runPicker button .tariffLine + .runSaving {
+  margin-top: 0;
+  min-height: 0;
+  display: block;
 }

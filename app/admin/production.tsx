@@ -1,24 +1,41 @@
+import { TaskClaimControl } from "@/components/task-claim";
+import { StepComments } from "@/components/step-comments";
+import { StepAccordion, useStepKeys } from "./step-accordion";
+import { StepRoleSelect } from "./step-role";
 import { useState, useRef } from "react";
 import { ArrowUp, ArrowDown, Trash2, Plus } from "lucide-react";
-import { statuses, type AdminOrder } from "@/lib/admin-types";
+import {
+  statuses,
+  stepAccess,
+  type Viewer,
+  type ProductionOrder,
+  type StepRole,
+} from "@/lib/admin-types";
 import type { ProductionStep, ProductionJob } from "@/lib/types";
 import { fa } from "@/components/store";
 import s from "./journey-editor.module.css";
 
 export function ProductionEditor({
+  roles = [],
   steps,
   set,
   disabled,
 }: {
+  roles?: import("@/lib/admin-types").StepRole[];
   steps: ProductionStep[];
   set: (steps: ProductionStep[]) => void;
   disabled: boolean;
 }) {
+  const { keys, reorder } = useStepKeys(steps);
   const root = useRef<HTMLFieldSetElement>(null);
+  function arrange(next: ProductionStep[]) {
+    reorder(next);
+    set(next);
+  }
   function move(i: number, to: number) {
     const next = steps.slice();
     next.splice(to, 0, ...next.splice(i, 1));
-    set(next);
+    arrange(next);
   }
   return (
     <div className="panel">
@@ -39,7 +56,14 @@ export function ProductionEditor({
             set(steps.map((row, k) => (i === k ? { ...row, ...change } : row)));
           }
           return (
-            <section className={s.step} key={i}>
+            <StepAccordion
+              key={keys[i]}
+              count={steps.length}
+              move={disabled ? undefined : (j) => move(i, j)}
+              index={i}
+              step={step}
+              roles={roles}
+            >
               <div className="bar">
                 <b>مرحله {fa(i + 1)}</b>
                 <div className="actions">
@@ -64,7 +88,7 @@ export function ProductionEditor({
                     aria-label="حذف مرحله تولید"
                     onClick={() => {
                       if (!step.title || confirm("این مرحله تولید حذف شود؟"))
-                        set(steps.filter((_, k) => k !== i));
+                        arrange(steps.filter((_, k) => k !== i));
                     }}
                   >
                     <Trash2 size={16} />
@@ -81,8 +105,14 @@ export function ProductionEditor({
                   placeholder="مثلاً کنترل کیفیت"
                 />
               </label>
+              <StepRoleSelect
+                kind="production"
+                roles={roles}
+                value={step.roleKey}
+                change={(roleKey) => patch({ roleKey })}
+              />
               <label>
-                توضیحات مرحله
+                توضیحات و راهنمای مرحله (اختیاری)
                 <textarea
                   maxLength={1000}
                   rows={3}
@@ -91,18 +121,20 @@ export function ProductionEditor({
                   placeholder="روش انجام کار و مواردی که باید بررسی شوند"
                 />
               </label>
-            </section>
+            </StepAccordion>
           );
         })}
         <button
           type="button"
           disabled={steps.length >= 50}
           onClick={() => {
-            set([...steps, { title: "", description: "" }]);
+            arrange([...steps, { title: "", description: "" }]);
             requestAnimationFrame(() => {
               const input = root.current?.querySelector<HTMLInputElement>(
-                "section:last-of-type input",
+                "details.definition:last-of-type input",
               );
+              const panel = input?.closest("details");
+              if (panel) panel.open = true;
               input?.focus();
               input?.scrollIntoView({ block: "center" });
             });
@@ -116,13 +148,22 @@ export function ProductionEditor({
   );
 }
 
-type Controls = { writable: boolean; refresh: () => Promise<boolean> };
-function Job({
+type Controls = {
+  me: Viewer;
+  roles?: StepRole[];
+  task?: boolean;
+  writable: boolean;
+  refresh: () => Promise<boolean>;
+};
+export function Job({
+  me,
+  roles,
+  task,
   order,
   job,
   writable,
   refresh,
-}: { order: AdminOrder; job: ProductionJob } & Controls) {
+}: { order: ProductionOrder; job: ProductionJob } & Controls) {
   const [busy, wait] = useState(false),
     [error, fail] = useState("");
   const item = order.items.find((i) => i.sku === job.sku);
@@ -138,7 +179,8 @@ function Job({
         <span className="pill">{statuses[order.status]}</span>
       </div>
       <p>
-        {order.customer.name} · {Object.values(item?.options ?? {}).join("، ")}
+        {order.customer.name && order.customer.name + " · "}{" "}
+        {Object.values(item?.options ?? {}).join("، ")}
       </p>
       <b>
         {current < 0
@@ -165,68 +207,117 @@ function Job({
               <small>
                 {step.completedAt
                   ? "انجام شد · " +
-                    step.by +
-                    " · " +
+                    (step.by ? step.by + " · " : "") +
                     new Date(step.completedAt).toLocaleString("fa-IR")
                   : active
-                    ? "در حال انجام"
+                    ? step.claim
+                      ? "در حال انجام"
+                      : "آماده شروع"
                     : closed
                       ? "متوقف"
                       : "در صف"}
               </small>
             </div>
             {step.description && (
-              <p style={{ whiteSpace: "pre-wrap" }}>{step.description}</p>
+              <p style={{ whiteSpace: "pre-wrap" }}>
+                <b>راهنمای اجرا</b>
+                {" · "}
+                {step.description}
+              </p>
             )}
             {step.note && (
               <p style={{ whiteSpace: "pre-wrap" }}>
-                یادداشت تولید · {step.note}
+                یادداشت اجرا · {step.note}
               </p>
             )}
-            {active && writable && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (busy) return;
-                  const note = new FormData(e.currentTarget).get("note");
-                  wait(true);
-                  fail("");
-                  try {
-                    const r = await fetch("/api/admin/production", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        number: order.number,
-                        sku: job.sku,
-                        index,
-                        note,
-                      }),
-                    });
-                    if (!r.ok) throw new Error((await r.json()).error);
-                    await refresh();
-                  } catch (e) {
-                    fail(
-                      e instanceof Error ? e.message : "تکمیل مرحله انجام نشد.",
-                    );
-                  } finally {
-                    wait(false);
-                  }
-                }}
-              >
-                <label>
-                  یادداشت اجرای مرحله (اختیاری)
-                  <textarea rows={2} name="note" maxLength={1000} />
-                </label>
-                {error && <p role="alert">{error}</p>}
-                <button className="primary" type="submit" disabled={busy}>
-                  {busy
-                    ? "در حال ثبت…"
-                    : index === job.steps.length - 1
-                      ? "تکمیل تولید"
-                      : "تکمیل و رفتن به مرحله بعد"}
-                </button>
-              </form>
+            {step.roleKey && (
+              <small>
+                مسئول ·{" "}
+                {roles?.find((r) => r.key === step.roleKey)?.name ??
+                  "نقش تعیین‌شده"}
+              </small>
             )}
+            {!task && active && (
+              <TaskClaimControl
+                number={order.number}
+                sku={job.sku}
+                kind="production"
+                index={index}
+                claim={step.claim}
+                me={me}
+                refresh={refresh}
+                writable={
+                  writable && stepAccess(me, "production", step.roleKey, true)
+                }
+              />
+            )}
+            {(!task || active) && (
+              <StepComments
+                admin
+                kind="production"
+                number={order.number}
+                sku={job.sku}
+                index={index}
+              />
+            )}
+            {active &&
+              step.claim &&
+              step.claim.userId === me.id &&
+              writable &&
+              stepAccess(me, "production", step.roleKey, true) && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (busy) return;
+                    const note = new FormData(e.currentTarget).get("note");
+                    wait(true);
+                    fail("");
+                    try {
+                      const r = await fetch("/api/admin/production", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          number: order.number,
+                          sku: job.sku,
+                          index,
+                          note,
+                        }),
+                      });
+                      if (!r.ok) throw new Error((await r.json()).error);
+                      await refresh();
+                    } catch (e) {
+                      fail(
+                        e instanceof Error
+                          ? e.message
+                          : "تکمیل مرحله انجام نشد.",
+                      );
+                    } finally {
+                      wait(false);
+                    }
+                  }}
+                >
+                  <label>
+                    یادداشت اجرای مرحله (اختیاری)
+                    <textarea
+                      rows={3}
+                      name="note"
+                      maxLength={1000}
+                      placeholder="چه کاری انجام شد؟ نتیجه و نکات مهم را بنویسید."
+                    />
+                    <small>
+                      این یادداشت در جزئیات تولید برای تیم ثبت می‌شود.
+                    </small>
+                  </label>
+                  {error && <p role="alert">{error}</p>}
+                  <button className="primary" type="submit" disabled={busy}>
+                    {busy
+                      ? "در حال ثبت…"
+                      : index === job.steps.length - 1
+                        ? "تکمیل تولید"
+                        : "تکمیل و رفتن به مرحله بعد"}
+                  </button>
+                </form>
+              )}
           </div>
         );
       })}
@@ -236,7 +327,7 @@ function Job({
 export function ProductionBoard({
   orders,
   ...controls
-}: { orders: AdminOrder[] } & Controls) {
+}: { orders: ProductionOrder[] } & Controls) {
   const [query, search] = useState(""),
     [filter, choose] = useState("active");
   const jobs = orders

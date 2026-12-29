@@ -13,6 +13,10 @@ const reader: Viewer = {
     dashboard: "read",
     categories: "read",
     orders: "read",
+    tasks: "none",
+    production: "none",
+    hero: "none",
+    seller: "none",
     payments: "none",
     shipments: "none",
     shipping: "none",
@@ -127,13 +131,22 @@ test("dashboard navigation follows grants and prioritizes editable work when das
     categories: "none",
     prices: "none",
     orders: "write",
+    tasks: "none",
+    production: "none",
+    hero: "none",
+    seller: "none",
     payments: "none",
     shipments: "none",
     shipping: "none",
   };
-  assert.deepEqual(panelSections(actor), ["orders", "products"]);
+  assert.deepEqual(panelSections(actor), ["orders", "tasks", "products"]);
   actor.permissions.dashboard = "read";
-  assert.deepEqual(panelSections(actor), ["dashboard", "orders", "products"]);
+  assert.deepEqual(panelSections(actor), [
+    "dashboard",
+    "orders",
+    "tasks",
+    "products",
+  ]);
   assert.ok(panelSections(owner).includes("users"));
 });
 
@@ -154,4 +167,49 @@ test("payment and shipment permissions remain independent for legacy staff", () 
   denied(actor, "verifyPayment");
   actor.permissions.payments = "write";
   authorize(actor, "verifyPayment");
+});
+
+import { mergePermissions, stepAccess } from "../lib/admin-types";
+test("multiple roles combine grants but tasks remain scoped to assigned roles", () => {
+  const base = mergePermissions([]);
+  const grants = mergePermissions([
+    { ...base, products: "read", tasks: "write" },
+    { ...base, products: "write", tasks: "read" },
+  ]);
+  const agent = {
+    ...reader,
+    role: "design",
+    extraRoles: ["print"],
+    permissions: grants,
+  };
+  assert.equal(grants.products, "write");
+  assert.equal(grants.tasks, "write");
+  assert.equal(stepAccess(agent, "production", "print", true), true);
+  assert.equal(stepAccess(agent, "journey", "design", true), true);
+  assert.equal(stepAccess(agent, "journey", "unrelated", true), false);
+  assert.equal(stepAccess(agent, "production", undefined, true), false);
+  const readonly = {
+    ...agent,
+    permissions: { ...base, tasks: "read" as const },
+  };
+  assert.equal(stepAccess(readonly, "production", "print"), true);
+  assert.equal(stepAccess(readonly, "production", "print", true), false);
+  assert.equal(
+    stepAccess(
+      { ...agent, permissions: { ...grants, orders: "write" } },
+      "journey",
+      "other",
+      true,
+    ),
+    false,
+  );
+  assert.equal(stepAccess(owner, "production", "other", true), true);
+});
+test("legacy role grants retain production access and do not inherit new areas", () => {
+  const { tasks, production, seller, hero, ...legacy } = reader.permissions;
+  const grants = parsePermissions(legacy);
+  assert.equal(grants.production, legacy.orders);
+  assert.equal(grants.tasks, "none");
+  assert.equal(grants.hero, "none");
+  assert.equal(grants.seller, "none");
 });

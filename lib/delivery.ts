@@ -1,10 +1,19 @@
+import { paymentStage } from "./journey";
 import type { CustomerOrder, Delivery } from "./types";
 export const deliveryLabels = {
   post: "ارسال پستی",
   courier: "پیک",
   pickup: "تحویل حضوری",
 };
-export function payable(order: Pick<CustomerOrder, "status" | "delivery">) {
+export function payable(
+  order: Pick<CustomerOrder, "status" | "delivery" | "journeys">,
+) {
+  const stage = paymentStage(order.journeys);
+  if (stage !== "none")
+    return (
+      stage === "ready" &&
+      !["cancelled", "shipped", "delivered"].includes(order.status)
+    );
   return (
     order.status === "confirmed" ||
     (order.status === "pending" && !!order.delivery)

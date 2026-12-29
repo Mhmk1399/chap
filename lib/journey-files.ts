@@ -1,3 +1,5 @@
+import { stepAccess, type Viewer } from "./admin-types";
+import { responsible } from "./journey";
 import { randomUUID } from "node:crypto";
 import { Artworks } from "@/models/artwork";
 import { Order } from "@/models/order";
@@ -6,7 +8,7 @@ import { readArtwork } from "./validate-artwork";
 import type { Step, JourneyFile } from "./journey";
 
 export type JourneyAccess =
-  { actor: "admin" } | { actor: "customer"; owner: string };
+  { actor: "admin"; viewer?: Viewer } | { actor: "customer"; owner: string };
 const limit = 24 * 1024 * 1024;
 
 export async function journeyInput(req: Request) {
@@ -108,9 +110,33 @@ export async function journeyDownload(req: Request, access: JourneyAccess) {
         { "journeys.history.entries.files.id": id },
       ],
     },
-    "owner",
+    "owner journeys status",
   ).lean();
   if (!order) throw missing();
+  const me = access.actor === "admin" ? access.viewer : undefined;
+  if (
+    me &&
+    me.permissions.orders === "none" &&
+    (order.status === "cancelled" ||
+      !order.journeys?.some((j) => {
+        const index = j.steps.findIndex((s) => !s.completedAt),
+          step = j.steps[index];
+        return (
+          step &&
+          responsible(step) === "admin" &&
+          step.claim?.userId === me.id &&
+          stepAccess(me, "journey", step.roleKey, true) &&
+          (step.files?.some((f) => f.id === id) ||
+            j.history?.some((h) =>
+              h.entries.some(
+                (e) => e.index === index && e.files?.some((f) => f.id === id),
+              ),
+            ))
+        );
+      }))
+  )
+    throw missing();
+
   const file = await Artworks.findOne({ _id: id, owner: order.owner });
   if (!file) throw missing();
   const mode = params.get("preview") === "1" ? "inline" : "attachment";
