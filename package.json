@@ -10,7 +10,9 @@
     "test": "tsx --test tests/*.test.ts",
     "migrate:users": "tsx scripts/migrate-users.ts",
     "migrate:commerce": "tsx scripts/migrate-commerce.ts",
-    "test:commerce": "tsx --test tests/integration/commerce.test.ts"
+    "test:commerce": "tsx --test tests/integration/commerce.test.ts",
+    "test:pricing-ui": "tsx --test tests/browser/price-breakdown.test.ts",
+    "test:checkout": "tsx --test tests/browser/checkout.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "^5.2.0",
@@ -30,6 +32,7 @@
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "playwright-core": "1.58.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3"
   }

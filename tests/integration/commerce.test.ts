@@ -41,7 +41,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
-import { loadEnvConfig } from "@next/env";
+import { testMongo } from "../test-mongo";
 import { Cart } from "../../models/cart";
 import { Order } from "../../models/order";
 import { Payment } from "../../models/payment";
@@ -56,18 +56,8 @@ import { beginForOwner, verifyPayment } from "../../lib/payment";
 import { migrateCommerce } from "../../scripts/migrate-commerce";
 
 test("standalone MongoDB commerce lifecycle", async (t) => {
-  loadEnvConfig(process.cwd(), true);
-  const dbName = "chap_test_" + randomUUID().replaceAll("-", "");
-  await mongoose.connect(process.env.MONGODB_URI!, { dbName });
+  await testMongo(t);
   const db = mongoose.connection;
-  assert.equal(db.name, dbName);
-  t.after(async () => {
-    try {
-      if (db.name === dbName) await db.dropDatabase();
-    } finally {
-      await mongoose.disconnect();
-    }
-  });
   const owner = "customer:test";
   const items = [
     {
@@ -796,6 +786,13 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
     active: true,
     steps: [
       { title: "توضیح", actor: "customer", roleKey: "design", fields: [] },
+      {
+        title: "طرح",
+        actor: "admin",
+        roleKey: "design",
+        customerApproval: true,
+        fields: [],
+      },
     ],
     productionSteps: plan.map((s, i) => ({
       ...s,
@@ -825,6 +822,80 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   const assignedStep = { number: number2, sku: "a", index: 0 };
   const assigned = async (me: Viewer) =>
     (await overview(me)).tasks.filter((x) => x.number === number2);
+  const start = { ...assignedStep, kind: "production", action: "start" };
+  const productionViewer: Viewer = {
+    ...agent,
+    permissions: { ...agent.permissions, production: "read" },
+  };
+  async function assertLocked() {
+    assert.ok(!(await assigned(agent)).some((t) => t.kind === "production"));
+    assert.ok(
+      !(await overview(productionViewer)).productionOrders.some(
+        (o) => o.number === number2,
+      ),
+    );
+    await assert.rejects(takeTask(start, agent), { status: 409 });
+    await assert.rejects(advanceProduction(assignedStep, agent.name), {
+      status: 409,
+    });
+    const { revision } = await Order.findOne({ number: number2 })
+      .lean()
+      .orFail();
+    await assert.rejects(changeOrder(number2, revision, "printing"), {
+      status: 409,
+    });
+  }
+  await assertLocked();
+  await completeStep(
+    { ...assignedStep, answers: [] },
+    { actor: "customer", owner },
+  );
+  await takeTask({ ...start, kind: "journey" }, other);
+  const approval = (await assigned(other))[0];
+  assert.equal(approval.kind, "journey");
+  const approve = {
+    ...assignedStep,
+    decision: "approve",
+    submittedAt: approval.job!.steps[0].submittedAt,
+  };
+  await assert.rejects(
+    completeStep(approve, { actor: "admin", viewer: agent }),
+    { status: 403 },
+  );
+  assert.equal(
+    (await assigned({ ...agent, extraRoles: ["design"] })).length,
+    1,
+  );
+  await completeStep(approve, { actor: "admin", viewer: other });
+
+  const design = { ...assignedStep, index: 1 };
+  for (const round of [0, 1]) {
+    await takeTask({ ...start, index: 1, kind: "journey" }, other);
+    await completeStep(
+      { ...design, round, answers: [] },
+      { actor: "admin", viewer: other },
+    );
+    await assertLocked();
+    const submittedAt = (
+      await Order.findOne({ number: number2 }).lean().orFail()
+    ).journeys![0].steps[1].submittedAt;
+    await completeStep(
+      {
+        ...design,
+        round,
+        submittedAt,
+        decision: round ? "approve" : "reject",
+        reason: round ? "" : "اصلاح طرح",
+      },
+      customer,
+    );
+    if (!round) await assertLocked();
+  }
+  assert.ok(
+    (await overview(productionViewer)).productionOrders.some(
+      (o) => o.number === number2,
+    ),
+  );
   assert.deepEqual(
     (await assigned(agent)).map((t) => t.kind),
     ["production"],
@@ -832,7 +903,7 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
   const outsider = { ...other, permissions: mergePermissions([]) };
   assert.equal((await assigned(outsider)).length, 1);
   assert.equal((await assigned(outsider))[0].writable, false);
-  const start = { ...assignedStep, kind: "production", action: "start" };
+
   await assert.rejects(takeTask(start, other), { status: 403 });
   await assert.rejects(advanceProduction(assignedStep, agent.name, agent), {
     status: 409,
@@ -877,27 +948,6 @@ test("standalone MongoDB commerce lifecycle", async (t) => {
       .length,
     0,
   );
-  await completeStep(
-    { ...assignedStep, answers: [] },
-    { actor: "customer", owner },
-  );
-  await takeTask({ ...start, kind: "journey" }, other);
-  const approval = (await assigned(other))[0];
-  assert.equal(approval.kind, "journey");
-  const approve = {
-    ...assignedStep,
-    decision: "approve",
-    submittedAt: approval.job!.steps[0].submittedAt,
-  };
-  await assert.rejects(
-    completeStep(approve, { actor: "admin", viewer: agent }),
-    { status: 403 },
-  );
-  assert.equal(
-    (await assigned({ ...agent, extraRoles: ["design"] })).length,
-    2,
-  );
-  await completeStep(approve, { actor: "admin", viewer: other });
   await advanceProduction(assignedStep, agent.name, agent);
   const followingTask = (await assigned(agent))[0];
   assert.equal(followingTask.claim, undefined);

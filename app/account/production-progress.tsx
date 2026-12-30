@@ -3,11 +3,13 @@ import type { CustomerOrder } from "@/lib/types";
 import s from "./account.module.css";
 
 export function ProductionProgress({
+  blocked,
   number,
   sku,
   steps,
   status,
 }: {
+  blocked: boolean;
   number: string;
   sku: string;
   steps?: NonNullable<CustomerOrder["productionProgress"]>[number]["steps"];
@@ -16,15 +18,18 @@ export function ProductionProgress({
   if (!steps?.length) return null;
   const current = steps.findIndex((step) => !step.done);
   const completed = steps.filter((step) => step.done).length;
-  const closed = ["cancelled", "shipped", "delivered"].includes(status);
+  const closed =
+    blocked || ["cancelled", "shipped", "delivered"].includes(status);
   const headline =
     current === -1
       ? "تولید تکمیل شد"
       : status === "cancelled"
         ? "تولید متوقف شد"
-        : closed
-          ? "سوابق تولید"
-          : "مرحله فعلی · " + steps[current].title;
+        : blocked
+          ? "در انتظار تکمیل مراحل سفارش و تأییدها"
+          : closed
+            ? "سوابق تولید"
+            : "مرحله فعلی · " + steps[current].title;
   return (
     <section className={s.production} aria-label="مراحل تولید">
       <div className={s.bar}>
@@ -50,9 +55,11 @@ export function ProductionProgress({
                   ? "✓ انجام شد"
                   : active
                     ? "در حال انجام"
-                    : closed
-                      ? "تکمیل ثبت نشده"
-                      : "در صف"}
+                    : blocked
+                      ? "در انتظار"
+                      : closed
+                        ? "تکمیل ثبت نشده"
+                        : "در صف"}
               </small>
               <StepComments
                 number={number}

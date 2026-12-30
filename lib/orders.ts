@@ -1,5 +1,5 @@
 import { settlePaymentSteps } from "./payment-steps";
-import { visibleJourneys } from "@/lib/journey";
+import { productionBlocked, visibleJourneys } from "@/lib/journey";
 import { notifyTurn } from "./journey-notifications";
 import { Cart, editable, type CheckoutClaim } from "@/models/cart";
 import { Order, type OrderRecord } from "@/models/order";
@@ -190,6 +190,14 @@ export async function changeOrder(
   const filter = { number, revision };
   const current = await Order.findOne(filter).lean();
   if (!current) return false;
+  if (
+    ["printing", "ready", "shipped", "delivered"].includes(status) &&
+    productionBlocked(current.journeys)
+  )
+    throw new Problem(
+      "ابتدا تمام مراحل سفارش و تأییدهای لازم را تکمیل کنید.",
+      409,
+    );
   const previous = current.shipment
     ? await Shipment.findOne({
         _id: current.shipment,

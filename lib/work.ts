@@ -6,7 +6,7 @@ import {
   type Viewer,
   type StepRole,
 } from "./admin-types";
-import { responsible, visibleJourneys } from "./journey";
+import { productionBlocked, responsible, visibleJourneys } from "./journey";
 import { Problem } from "./http";
 
 export function assignment(value: unknown) {
@@ -68,7 +68,11 @@ export async function workQueue(
   const tasks: WorkTask[] = [];
   for (const o of orders) {
     for (const kind of ["journey", "production"] as const) {
-      if (kind === "production" && ["shipped", "delivered"].includes(o.status))
+      if (
+        kind === "production" &&
+        (productionBlocked(o.journeys) ||
+          ["shipped", "delivered"].includes(o.status))
+      )
         continue;
       for (const job of (kind === "production"
         ? o.production
@@ -168,7 +172,7 @@ export async function takeTask(data: Record<string, unknown>, me: Viewer) {
   const key = kind === "production" ? "production" : "journeys";
   const order = await Order.findOne(
     { number },
-    "status revision " + key,
+    "status revision journeys" + (kind === "production" ? " production" : ""),
   ).lean();
   if (
     !order ||
@@ -176,6 +180,15 @@ export async function takeTask(data: Record<string, unknown>, me: Viewer) {
     (kind === "production" && ["shipped", "delivered"].includes(order.status))
   )
     throw conflict();
+  if (
+    kind === "production" &&
+    action === "start" &&
+    productionBlocked(order.journeys)
+  )
+    throw new Problem(
+      "ابتدا تمام مراحل سفارش و تأییدهای لازم را تکمیل کنید.",
+      409,
+    );
   const pos = order[key]?.findIndex((j) => j.sku === sku) ?? -1;
   const job = order[key]?.[pos],
     step = job?.steps[index];

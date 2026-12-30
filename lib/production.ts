@@ -1,3 +1,4 @@
+import { productionBlocked } from "./journey";
 import { assignment } from "./work";
 import { stepAccess, type Viewer } from "./admin-types";
 import { Products } from "@/models/product";
@@ -55,9 +56,14 @@ export async function advanceProduction(
     throw new Problem("مرحله یا توضیحات معتبر نیست.");
   const order = await Order.findOne(
     { number },
-    "production status revision",
+    "production status revision journeys.steps.completedAt",
   ).lean();
   if (!order) throw new Problem("سفارش پیدا نشد.", 404);
+  if (productionBlocked(order.journeys))
+    throw new Problem(
+      "ابتدا تمام مراحل سفارش و تأییدهای لازم را تکمیل کنید.",
+      409,
+    );
   const pos = order.production?.findIndex((j) => j.sku === sku) ?? -1;
   const conflict = () =>
     new Problem(

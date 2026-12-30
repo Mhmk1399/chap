@@ -2,7 +2,7 @@
 import { TaskBoard } from "./tasks";
 import { OrderJourney } from "@/components/order-journey";
 import { TurnNotices } from "@/components/turn-notices";
-import { needsAction } from "@/lib/journey";
+import { productionBlocked, needsAction } from "@/lib/journey";
 import { HeroEditor } from "./hero-editor";
 import { ImageIcon } from "lucide-react";
 import { ProductionBoard } from "./production";
@@ -910,13 +910,17 @@ function Orders({
                     defaultValue={o.status}
                   >
                     {ship ? (
-                      <Options />
+                      <Options blocked={productionBlocked(o.journeys)} />
                     ) : (
                       Object.entries(statuses)
                         .filter(
                           ([k]) =>
                             k === o.status ||
-                            (!o.tracking &&
+                            (!(
+                              productionBlocked(o.journeys) &&
+                              ["printing", "ready"].includes(k)
+                            ) &&
+                              !o.tracking &&
                               ![o.status, k].some(
                                 (s) => s === "shipped" || s === "delivered",
                               )),
@@ -1010,9 +1014,15 @@ function Orders({
     </>
   );
 }
-function Options() {
+function Options({ blocked = false }: { blocked?: boolean }) {
   return Object.entries(statuses).map(([k, v]) => (
-    <option key={k} value={k}>
+    <option
+      disabled={
+        blocked && ["printing", "ready", "shipped", "delivered"].includes(k)
+      }
+      key={k}
+      value={k}
+    >
       {v}
     </option>
   ));

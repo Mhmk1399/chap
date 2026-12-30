@@ -7,6 +7,7 @@ import {
   updateShipment,
 } from "./admin-commerce";
 import { gateway, journeySmsConfigured } from "./gateways";
+import { productionBlocked } from "./journey";
 import { parseProduction } from "./production";
 import { parseSteps } from "./journey-store";
 import { forCalculation, forStorage, runNumber } from "./product-runs";
@@ -281,7 +282,7 @@ export async function overview(me: Viewer) {
       ? []
       : Order.find(
           { "production.0": { $exists: true } },
-          "-_id number status items.title items.sku items.options customer.name production",
+          "-_id number status items.title items.sku items.options customer.name production journeys.steps.completedAt",
         )
           .sort({ submittedAt: -1 })
           .lean(),
@@ -290,7 +291,9 @@ export async function overview(me: Viewer) {
     me,
     tasks,
     stepRoles: choices,
-    productionOrders,
+    productionOrders: productionOrders
+      .filter((o) => !productionBlocked(o.journeys))
+      .map(({ journeys, ...order }) => order),
     aiReady: process.env.ARTWORK_AI_HOOK_URL?.startsWith("https://") ?? false,
     paymentReady: !!gateway(),
     journeySmsReady: journeySmsConfigured(),

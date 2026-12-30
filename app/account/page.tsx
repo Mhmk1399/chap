@@ -2,7 +2,12 @@
 import { ProductionProgress } from "./production-progress";
 import { OrderJourney } from "@/components/order-journey";
 import { TurnNotices } from "@/components/turn-notices";
-import { customerJobs, paymentJobSku, paymentStage } from "@/lib/journey";
+import {
+  productionBlocked,
+  customerJobs,
+  paymentJobSku,
+  paymentStage,
+} from "@/lib/journey";
 import { BillingInfo, InvoiceLink } from "@/components/billing";
 import { PostTracking } from "@/components/post-tracking";
 import { useState, useEffect } from "react";
@@ -875,6 +880,7 @@ function History({
                   />
                 ))}
               <ProductionProgress
+                blocked={productionBlocked(o.journeys)}
                 number={o.number}
                 sku={i.sku}
                 steps={

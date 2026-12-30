@@ -135,6 +135,13 @@ export function paymentJobSku(journeys?: Journey[]) {
   )?.sku;
 }
 export const roleName = { admin: "مدیر", customer: "مشتری" };
+// A submitted proof stays incomplete until its reviewer approves it.
+export function productionBlocked(journeys?: Journey[]) {
+  return (
+    journeys?.some((job) => job.steps.some((step) => !step.completedAt)) ??
+    false
+  );
+}
 export function requiresApproval(step: Step) {
   return (
     step.action !== "payment" &&
